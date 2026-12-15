@@ -78,12 +78,21 @@ jobs:
     needs: [generate-bridge, setup]
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         job:
-          - {target: x86_64-apple-darwin, os: macos-26-intel, extra-build-args: "", extra-cargo-features: "", arch: x86_64, vcpkg-triplet: x64-osx}
-          - {target: aarch64-apple-darwin, os: macos-26, extra-build-args: "--screencapturekit", extra-cargo-features: ",screencapturekit", arch: aarch64, vcpkg-triplet: arm64-osx}
+          - {target: x86_64-apple-darwin, os: macos-26-intel, llvm: 20, extra-build-args: "", extra-cargo-features: "", arch: x86_64, vcpkg-triplet: x64-osx}
+          - {target: aarch64-apple-darwin, os: macos-15, llvm: 18, extra-build-args: "--screencapturekit", extra-cargo-features: ",screencapturekit", arch: aarch64, vcpkg-triplet: arm64-osx}
     steps:
+      - name: Select Xcode 26 on Apple Silicon
+        if: matrix.job.arch == 'aarch64'
+        shell: bash
+        run: |
+          # macOS 15 defaults to Xcode 16; modern Flutter uses the supplied Xcode 26 SDK.
+          developer_dir=/Applications/Xcode_26.3.app/Contents/Developer
+          test -d "$developer_dir"
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$developer_dir" xcodebuild -version
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -382,9 +391,9 @@ jobs:
         timeout-minutes: 5
         shell: bash
         run: |
-          # The hosted image already supplies LLVM 20. Installing the current
+          # Use the LLVM version supplied by each image. Installing the current
           # unversioned formula builds LLVM from source on Intel hosts.
-          llvm_prefix="$(brew --prefix llvm@20)"
+          llvm_prefix="$(brew --prefix llvm@${{ matrix.job.llvm }})"
           test -s "$llvm_prefix/lib/libclang.dylib"
           "$llvm_prefix/bin/clang" --version
           echo "LIBCLANG_PATH=$llvm_prefix/lib" >> "$GITHUB_ENV"
