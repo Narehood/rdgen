@@ -1,5 +1,5 @@
 name: Custom macOS Client Generator
-run-name: Custom macOS Client Generator
+run-name: Qutzl Support | macos | ${{ inputs.profile }} | ${{ inputs.app_version || inputs.version }}
 on:
   workflow_dispatch:
     inputs:
@@ -212,9 +212,9 @@ jobs:
 
               resize_image(icon, 128).save("./res/mac-icon.png", format="PNG")
 
-              tray = resize_image(icon, 22).convert("RGB")
-              gray = ImageOps.grayscale(tray)
-              alpha = Image.new("L", gray.size, 255)
+              tray = resize_image(icon, 22)
+              gray = ImageOps.grayscale(tray.convert("RGB"))
+              alpha = tray.getchannel("A")
               Image.merge("RGBA", (gray, gray, gray, alpha)).save(
                   "./res/mac-tray-dark-x2.png", format="PNG"
               )

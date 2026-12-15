@@ -1,5 +1,5 @@
 name: Custom Windows Client Generator
-run-name: Custom Windows Client Generator
+run-name: Qutzl Support | windows | ${{ inputs.profile }} | ${{ inputs.app_version || inputs.version }}
 on:
   workflow_dispatch:
     inputs:

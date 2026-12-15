@@ -1,9 +1,12 @@
 import base64
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import tempfile
+import sys
+import tarfile
 from unittest import mock
 import uuid
 
@@ -254,6 +257,92 @@ class ProtectedArtifactTests(SimpleTestCase):
             target.writestr('client.exe', b'not encrypted')
         with self.assertRaises(ValueError):
             self.module.unpack(archive, self.root / 'destination')
+
+
+class DeliveryPolicyTests(SimpleTestCase):
+    def setUp(self):
+        scripts = str(Path(__file__).resolve().parents[1] / 'scripts')
+        sys.path.insert(0, scripts)
+        self.addCleanup(sys.path.remove, scripts)
+        import collect_builds
+        import publish_client
+        self.collector = collect_builds
+        self.publisher = publish_client
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def source_archive(self, path, profile):
+        data = json.dumps({'rdgen_commit': 'a' * 40, 'rustdesk_commit': 'b' * 40,
+                           'profile': profile}).encode()
+        with tarfile.open(path, 'w:gz') as archive:
+            info = tarfile.TarInfo('./rdgen-build.json')
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+
+    def test_technician_publication_is_rejected_before_any_network_request(self):
+        (self.root / 'manifest.json').write_text('{"profile":"technician"}', encoding='utf-8')
+        with mock.patch.object(self.publisher, 'verify_run') as network:
+            with self.assertRaisesRegex(ValueError, 'Technician'):
+                self.publisher.publication_plan(self.root, {})
+        network.assert_not_called()
+
+    def test_publication_requires_unchanged_binaries_checksums_and_source(self):
+        prefix = 'qutzlsupport-client-1.5.4-windows-r123-'
+        binary = self.root / (prefix + 'client.exe')
+        binary.write_bytes(b'test-signed-artifact-placeholder')
+        checksum = binary.with_name(binary.name + '.sha256')
+        checksum.write_text(f'{self.collector.digest(binary)}  {binary.name}\n', encoding='utf-8')
+        self.source_archive(self.root / (prefix + 'source.tar.gz'), 'public-support')
+        manifest = {'profile': 'public-support', 'platform': 'windows', 'version': '1.5.4',
+                    'run_id': 123, 'rdgen_commit': 'a' * 40,
+                    'files': [{'name': p.name, 'sha256': self.collector.digest(p), 'size': p.stat().st_size}
+                              for p in self.root.iterdir()]}
+        (self.root / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
+        with mock.patch.object(self.publisher, 'verify_run', return_value=({'head_sha': 'a' * 40}, '1.5.4')):
+            plan = self.publisher.publication_plan(self.root, {'public_base_url': 'https://downloads.example.com'})
+            self.assertEqual(len(plan), 3)
+            binary.write_bytes(b'changed-after-collection')
+            with self.assertRaises(ValueError):
+                self.publisher.publication_plan(self.root, {'public_base_url': 'https://downloads.example.com'})
+
+    def test_encrypted_technician_collection_preserves_preset_and_versioned_checksums(self):
+        run = {'conclusion': 'success', 'head_branch': 'master', 'event': 'workflow_dispatch',
+               'path': '.github/workflows/generator-macos.yml',
+               'repository': {'full_name': 'Narehood/rdgen'},
+               'display_title': 'Qutzl Support | macos | technician | 1.5.4',
+               'head_sha': 'a' * 40, 'html_url': 'https://github.com/Narehood/rdgen/actions/runs/123'}
+        location = Path(__file__).resolve().parents[1] / '.github/scripts/artifact_crypto.py'
+        spec = importlib.util.spec_from_file_location('artifact_crypto_fixture', location)
+        artifact_crypto = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(artifact_crypto)
+
+        def fake_gh(*args):
+            if args[0] == 'api':
+                return json.dumps(run)
+            name = args[args.index('--name') + 1]
+            destination = Path(args[args.index('--dir') + 1])
+            destination.mkdir()
+            content = self.root / ('fixture-' + name)
+            content.mkdir()
+            if name.startswith('client-signed-'):
+                dmg = content / (name + '.dmg')
+                dmg.write_bytes(name.encode())
+                dmg.with_name(dmg.name + '.sha256').write_text(
+                    f'{self.collector.digest(dmg)}  {dmg.name}\n', encoding='utf-8')
+            else:
+                self.source_archive(content / 'packaging-source.tar.gz', 'technician')
+            artifact_crypto.pack(content, destination / 'secured.zip')
+            return ''
+
+        with mock.patch.dict(os.environ, PRIVATE_ARTIFACT_PASSWORD='test-artifact-password-with-at-least-32-characters'):
+            with mock.patch.object(self.collector, 'gh', side_effect=fake_gh):
+                destination = self.collector.collect(123, 'technician', 'macos', self.root / 'Downloads')
+        self.collector.verify_checksums(destination)
+        manifest = json.loads((destination / 'manifest.json').read_text(encoding='utf-8'))
+        self.assertEqual(manifest['profile'], 'technician')
+        self.assertEqual(len(list(destination.glob('*.dmg'))), 2)
+        self.assertTrue(all(item['name'].startswith('qutzlsupport-technician-') for item in manifest['files']))
 
 
 class NativeSigningFailureTests(SimpleTestCase):

@@ -118,6 +118,21 @@ Technician files must never be included in public releases or public storage.
 Built-in automatic updates are disabled; distribute a new signed download for
 subsequent releases.
 
+Use `scripts/collect_builds.py --run RUN_ID --profile PRESET --platform PLATFORM`
+to collect a successful run. It verifies the repository, branch, workflow,
+preset, checksums and source revision metadata. Windows files also undergo a
+local Authenticode check when collected on Windows. Downloads go into separate
+version, preset, platform and run folders under the user's Downloads directory.
+The technician decryption key may be supplied through the environment or the
+maintainer's local credential store.
+
+`scripts/publish_client.py DOWNLOAD_FOLDER` validates a collected CLIENT folder
+and previews publication. Add `--upload` to publish. Its destination configuration
+stays in the maintainer's local credential store, outside this repository;
+credentials are supplied through the environment. It rejects technician
+manifests before contacting storage and publishes versioned files with source
+and checksums. Existing download objects and links are preserved.
+
 ## Validation
 
 Run the Python test suite, workflow lint, script syntax checks and dependency

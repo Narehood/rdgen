@@ -2,6 +2,7 @@
 db.sqlite3
 gunicorn.conf
 .venv
+.wrangler/
 .env
 .env.*
 !.env.example
