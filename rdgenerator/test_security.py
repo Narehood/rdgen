@@ -287,6 +287,20 @@ class DeliveryPolicyTests(SimpleTestCase):
                 self.publisher.publication_plan(self.root, {})
         network.assert_not_called()
 
+    def test_preview_collection_requires_the_reviewed_windows_technician_commit(self):
+        run = {'conclusion': 'success', 'head_branch': 'security/private-signed-builder',
+               'head_sha': 'a' * 40, 'event': 'workflow_dispatch',
+               'path': '.github/workflows/generator-windows.yml',
+               'repository': {'full_name': 'Narehood/rdgen'},
+               'display_title': 'Qutzl Support | windows | technician | 1.5.5'}
+        with mock.patch.object(self.collector, 'gh', return_value=json.dumps(run)):
+            self.collector.verify_run(123, 'technician', 'windows', preview_commit='a' * 40)
+            for commit in (None, 'b' * 40):
+                with self.assertRaises(ValueError):
+                    self.collector.verify_run(123, 'technician', 'windows', preview_commit=commit)
+            with self.assertRaises(ValueError):
+                self.collector.verify_run(123, 'public-support', 'windows', preview_commit='a' * 40)
+
     def test_publication_requires_unchanged_binaries_checksums_and_source(self):
         prefix = 'qutzlsupport-client-1.5.4-windows-r123-'
         binary = self.root / (prefix + 'client.exe')

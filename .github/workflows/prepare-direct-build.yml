@@ -26,7 +26,12 @@ permissions:
   contents: read
 jobs:
   prepare:
-    if: github.repository == 'Narehood/rdgen' && github.ref == 'refs/heads/master'
+    if: >-
+      github.repository == 'Narehood/rdgen' && github.event_name == 'workflow_dispatch' &&
+      (github.ref == 'refs/heads/master' ||
+       (github.ref == 'refs/heads/security/private-signed-builder' &&
+        github.sha == vars.WINDOWS_TECHNICIAN_PREVIEW_SHA &&
+        inputs.profile == 'technician' && inputs.platform == 'windows'))
     runs-on: ubuntu-latest
     outputs:
       source_sha: ${{ steps.prepare.outputs.source_sha }}

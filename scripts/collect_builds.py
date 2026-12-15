@@ -38,10 +38,14 @@ def downloads_directory():
     return Path.home() / 'Downloads'
 
 
-def verify_run(run_id, profile, platform):
+def verify_run(run_id, profile, platform, *, preview_commit=None):
     run = json.loads(gh('api', f'repos/{REPOSITORY}/actions/runs/{run_id}'))
     title = run['display_title'].split(' | ')
-    if (run['conclusion'] != 'success' or run['head_branch'] != 'master'
+    preview = (profile == 'technician' and platform == 'windows'
+               and isinstance(preview_commit, str) and re.fullmatch(r'[0-9a-f]{40}', preview_commit)
+               and run['head_branch'] == 'security/private-signed-builder'
+               and run['head_sha'] == preview_commit)
+    if (run['conclusion'] != 'success' or (run['head_branch'] != 'master' and not preview)
             or run['event'] != 'workflow_dispatch'
             or run['path'] != f'.github/workflows/generator-{platform}.yml'
             or run['repository']['full_name'] != REPOSITORY
@@ -76,8 +80,8 @@ def verify_source(path, profile, commit):
     return data['rustdesk_commit']
 
 
-def collect(run_id, profile, platform, output_root=None):
-    run, version = verify_run(run_id, profile, platform)
+def collect(run_id, profile, platform, output_root=None, *, preview_commit=None):
+    run, version = verify_run(run_id, profile, platform, preview_commit=preview_commit)
     parent = Path(output_root or downloads_directory() / 'Qutzl Support').resolve()
     parent.mkdir(parents=True, exist_ok=True)
     destination = parent / version / profile / platform / str(run_id)
@@ -159,6 +163,7 @@ def collect(run_id, profile, platform, output_root=None):
                  for p in sorted(ready.iterdir())]
         manifest = {'profile': profile, 'platform': platform, 'version': version,
                     'run_id': run_id, 'run_url': run['html_url'], 'rdgen_commit': run['head_sha'],
+                    'branch': run['head_branch'],
                     'rustdesk_commit': source_revisions.pop(), 'files': files}
         (ready / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -172,5 +177,7 @@ if __name__ == '__main__':
     parser.add_argument('--profile', required=True, choices=('public-support', 'technician'))
     parser.add_argument('--platform', required=True, choices=('windows', 'macos'))
     parser.add_argument('--output-root', type=Path)
+    parser.add_argument('--expected-preview-commit', help='Exact reviewed commit for a private Windows technician test')
     args = parser.parse_args()
-    print(collect(args.run, args.profile, args.platform, args.output_root))
+    print(collect(args.run, args.profile, args.platform, args.output_root,
+                  preview_commit=args.expected_preview_commit))

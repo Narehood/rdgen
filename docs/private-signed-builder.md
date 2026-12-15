@@ -69,7 +69,11 @@ Before building a client, dispatch the Windows generator with
 the `Qutzl LLC` publisher, and an RFC 3161 timestamp. All client build jobs are
 skipped. If checking a setup branch before merge, temporarily allow only that
 exact branch in the environment policy, then remove the exception when finished.
-Normal client signing still requires `master`.
+Normal client signing requires `master`. A private Windows technician test may
+also be authorized from the reviewed setup branch by pinning its exact commit in
+`WINDOWS_TECHNICIAN_PREVIEW_SHA` and temporarily allowing that branch in the
+signing environment. This exception does not allow CLIENT builds. Remove both
+the commit pin and the temporary branch policy when the test run is finished.
 
 Application EXE/DLL files are signed first. Packaging consumes the signed
 payload, then a second signing job signs and verifies final EXE/MSI installers.
@@ -124,7 +128,10 @@ preset, checksums and source revision metadata. Windows files also undergo a
 local Authenticode check when collected on Windows. Downloads go into separate
 version, preset, platform and run folders under the user's Downloads directory.
 The technician decryption key may be supplied through the environment or the
-maintainer's local credential store.
+maintainer's local credential store. For an authorized setup-branch technician
+test, collection additionally requires `--expected-preview-commit` with the exact
+reviewed commit. Public publication always requires a successful CLIENT run from
+`master`.
 
 `scripts/publish_client.py DOWNLOAD_FOLDER` validates a collected CLIENT folder
 and previews publication. Add `--upload` to publish. Its destination configuration
