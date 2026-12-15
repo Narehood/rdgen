@@ -612,7 +612,11 @@
 </head>
 <body>
     <h1><i class="fas fa-cogs"></i> RustDesk Custom Client Builder</h1>
+    {% if build_profile == 'public-support' %}
+    <p>Public support builds accept incoming connections only. Every session requires a click to accept; password access and built-in updates are disabled. New versions are distributed as signed downloads.</p>
+    {% endif %}
     <form id="myForm" action="/generator" method="post" enctype="multipart/form-data">
+        {% csrf_token %}
         <div class="save-load-section-container">
             <div class="section">
                 <h2 id="saveLoadTitle">Save/Load Configuration <i class="fas fa-chevron-down"></i></h2>  
@@ -637,21 +641,17 @@
                         <i class="fab fa-windows  fa-stack-2x platform-icon active" data-platform="windows"></i>
                         <strong class="fa-stack-1x text-64">64</strong>
                     </span>
+                    {% if build_profile != 'public-support' %}
                     <span class="fa-stack fa-lg">
                         <i class="fab fa-windows  fa-stack-2x platform-icon" data-platform="windows-x86"></i>
                         <strong class="fa-stack-1x text-32">32</strong>
                     </span>
                     <i class="fab fa-linux platform-icon" data-platform="linux"></i>
                     <i class="fab fa-android platform-icon" data-platform="android"></i>
+                    {% endif %}
                     <i class="fab fa-apple platform-icon" data-platform="macos"></i>
                 </div>
-                <select name="platform" id="id_platform">
-                    <option value="windows" selected>Windows 64Bit</option>
-                    <option value="windows-x86">Windows 32Bit</option>
-                    <option value="linux">Linux</option>
-                    <option value="android">Android</option>
-                    <option value="macos">macOS</option>
-                </select>
+                {{ form.platform }}
                 <label for="{{ form.version.id_for_label }}">Rustdesk Version:</label>
                 {{ form.version }}
                 {% if form.version.help_text %}
@@ -750,11 +750,11 @@
                             <label for="{{ form.iconfile.id_for_label }}">Custom App Icon (in .png format)</label>
                             {{ form.iconfile }}<br><br>
                             <!-- <input type="file" name="iconfile" id="iconfile" accept="image/png"> -->
-                            <div id="icon-preview"></div><br><br>
+                            <div id="icon-preview">{% if build_profile == 'public-support' %}<img src="/branding/qutzl-support.png" style="max-width:300px;max-height:60px" alt="Qutzl Support icon">{% endif %}</div><br><br>
                             <label for="{{ form.logofile.id_for_label }}">Custom App Logo (in .png format)</label>
                             {{ form.logofile }}<br><br>
                             <!-- <input type="file" name="logofile" id="logofile" accept="image/png"> -->
-                            <div id="logo-preview"></div><br><br>
+                            <div id="logo-preview">{% if build_profile == 'public-support' %}<img src="/branding/qutzl-support.png" style="max-width:300px;max-height:60px" alt="Qutzl Support logo">{% endif %}</div><br><br>
                             <label for="{{ form.privacyfile.id_for_label }}">Custom Privacy Screen (in .png format)</label>
                             {{ form.privacyfile }}<br><br>
                             <!-- <input type="file" name="iconfile" id="iconfile" accept="image/png"> -->
@@ -876,8 +876,17 @@
                 document.querySelectorAll('.platform-icon').forEach(i => i.classList.remove('active'));
                 this.classList.add('active');
                 document.getElementById('id_platform').value = this.dataset.platform;
+                document.getElementById('id_platform').dispatchEvent(new Event('change'));
             });
         });
+        {% if build_profile == 'public-support' %}
+        document.getElementById('id_platform').addEventListener('change', function() {
+            const filename = document.getElementById('id_exename');
+            if (['qutzlsupport', 'qutzlsupport-win64'].includes(filename.value)) {
+                filename.value = this.value === 'windows' ? 'qutzlsupport-win64' : 'qutzlsupport';
+            }
+        });
+        {% endif %}
         document.getElementById("{{ form.iconfile.id_for_label }}").addEventListener('change', function(event) {
             previewImage(event.target, 'icon-preview');
         });

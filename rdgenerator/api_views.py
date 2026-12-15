@@ -6,6 +6,8 @@ from django.conf import settings as _settings
 from .forms import HEX_COLOR_RE
 from .views import generate_custom_client, get_full_url, _get_run_status, _UUID_RE
 from .versions import is_supported_version, latest_release_version
+from .policy import validate_build_input
+from .presets import public_defaults
 
 
 # Field validation constraints (mirrored from GenerateForm)
@@ -51,6 +53,10 @@ def validate_generate_params(data):
     """
     errors = {}
     cleaned = {}
+    if not isinstance(data, dict):
+        return {}, {'body': 'Expected a JSON object.'}
+    if _settings.RDGEN_BUILD_PROFILE == 'public-support':
+        data = {**public_defaults(data.get('platform')), **data}
 
     # Required string field
     exename = data.get('exename', '')
@@ -137,6 +143,7 @@ def validate_generate_params(data):
     cleaned['logofile'] = None
     cleaned['privacyfile'] = None
 
+    errors.update(validate_build_input(cleaned))
     return cleaned, errors
 
 

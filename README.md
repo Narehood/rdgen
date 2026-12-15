@@ -1,34 +1,43 @@
-# RDGen, a RustDesk client generator to use with your self-hosted RustDesk server
+# Qutzl Support ? modified RDGen fork
 
-The client generator is currently hosted [here](https://rdgen.crayoneater.org).
-If you would like to host the generator yourself, see [here](setup.md)
+This is a Qutzl-specific fork of [RDGen](https://github.com/bryangerlach/rdgen),
+maintained for Qutzl Support. Its presets, branding, and signing workflows are
+configured for Qutzl. **The included build automation will not work unchanged
+for other users or organizations.** It requires maintainer-controlled repository
+settings and signing credentials; cloning or forking the repository does not
+provide those credentials.
 
-## rustdesk api server integration
+This repository does not provide a public generator service.
 
-The rdgen client generator is integrated into my fork of the [rustdesk-api](https://github.com/bryangerlach/rustdesk-api). This is currently a work in progress, and might have bugs.
+## Client variants
 
-## rdgen local build alternative
+- **CLIENT:** public support client, incoming connections only. Every session
+  requires the person at the client to click Accept. Password access is disabled.
+- **Technician:** maintainer-only client. Its build artifacts remain encrypted
+  during transfer and are kept out of public downloads.
+- Both variants use the current blue Qutzl logo for the application icon and
+  in-app branding. Built-in automatic updates are disabled; releases are
+  distributed as newly signed downloads.
 
-If you would prefer to build rustdesk on your own computer, check out the [DVForge](https://github.com/VenimK/DVForge) project.
+## Builds and distribution
 
-## Features
+The maintained build targets are Windows x64, macOS on Intel and Apple Silicon,
+and Linux x64. Linux is CLIENT-only and includes DEB, RPM and AppImage packages.
+Builds use the checked-in presets and an explicit upstream RustDesk release.
+The client configuration is compiled into the application before signing.
 
-- Embed server and key into client
-- Custom app name
-- Custom icon/logo
-- Custom theme colors (accent, light/dark surfaces, ID/“me” color)
-- Set default settings for the client
-- Support for rustdesk advanced settings (https://rustdesk.com/docs/en/self-host/client-configuration/advanced-settings/)
+Windows application files and final installers are signed and verified for a
+trusted Qutzl LLC publisher and timestamp. macOS builds require Developer ID
+signing, notarization, stapling, and Gatekeeper validation. There is no unsigned
+fallback in these flows.
 
-## Generate RustDesk clients from command line instead of using a web browser
+Only CLIENT releases may be published publicly. Technician releases are for the
+maintainer's local use. See the [maintainer build guide](docs/private-signed-builder.md)
+for the required repository settings and build procedure. Linux packages include
+checksums; native Linux package signing is not configured.
 
-Save your configuration from the rdgen web interface, or generate your own, then use that json file with [@AlekseyLapunov's rdgen-cli](https://github.com/AlekseyLapunov/rdgen-cli) to build from the command line on Windows, Linux, or MacOS like this: `python rdgen-cli -f my_config.json --set-version 1.4.5 --set-platform windows -s https://rdgen.crayoneater.org`
+## Upstream and licensing
 
-## Notes
-
-- Icons should be square (256x256 recommended)
-- Avoid special characters or non-English characters in app name and file name
-- Build time is currently 30 - 45 minutes
-- Permissions and security settings are written to `override-settings`, so they also apply to machines that already have a saved RustDesk configuration and cannot be changed by the client. The old Default/Override selector for permissions was removed.
-- A permanent password baked into a client is always accepted, even if the machine already has a local permanent password. Setting one also selects permanent-password verification.
-
+This is a modified fork, not an official RustDesk or upstream RDGen release.
+RDGen and RustDesk retain their respective upstream licenses and notices.
+Corresponding patched client source accompanies public binary releases.

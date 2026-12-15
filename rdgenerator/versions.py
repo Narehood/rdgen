@@ -41,7 +41,7 @@ FALLBACK_VERSIONS = [
 
 # Release tags look like "1.5.4" or "1.5.0-beta.1"; non-version tags such as
 # "nightly" and "fdroid-version" do not match.
-_VERSION_RE = re.compile(r'^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$')
+_VERSION_RE = re.compile(r'(\d+)\.(\d+)\.(\d+)(?:[-+][A-Za-z0-9][A-Za-z0-9.+-]*)?')
 
 # Last successful result in this process, so a GitHub outage falls back to a
 # recent list instead of the hard-coded one.
@@ -50,7 +50,7 @@ _last_good = None
 
 def _parse_version(tag):
     """Return (major, minor, patch) for a release tag, or None."""
-    match = _VERSION_RE.match((tag or '').strip())
+    match = _VERSION_RE.fullmatch((tag or '').strip())
     if not match:
         return None
     return tuple(int(part) for part in match.groups())

@@ -1,15 +1,10 @@
-name: Custom Linux Client Generator
-run-name: Custom Linux Client Generator
-on: 
+name: Build Linux CLIENT
+run-name: Qutzl Support | linux | public-support | ${{ inputs.app_version || inputs.version }}
+on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'version to buld'
-        required: true
-        default: ''
-        type: string
-      zip_url:
-        description: 'url to zip of json'
+        description: 'Upstream RustDesk release'
         required: true
         default: ''
         type: string
@@ -27,11 +22,10 @@ env:
   SCITER_NASM_DEBVERSION: "2.14-1"
   LLVM_VERSION: "15.0.6"
   FLUTTER_VERSION: "3.24.5"
-  ANDROID_FLUTTER_VERSION: "3.24.5" 
+  ANDROID_FLUTTER_VERSION: "3.24.5"
   FLUTTER_RUST_BRIDGE_VERSION: "1.80.1"
   # for arm64 linux because official Dart SDK does not work
   FLUTTER_ELINUX_VERSION: "3.16.9"
-  TAG_NAME: "${{ inputs.upload-tag }}"
   VCPKG_BINARY_SOURCES: "clear"
   # vcpkg version: 2024.07.12
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
@@ -40,23 +34,23 @@ env:
   VERSION: "${{ inputs.version }}"
   NDK_VERSION: "r28c"
   #signing keys env variable checks
-  ANDROID_SIGNING_KEY: "${{ secrets.ANDROID_SIGNING_KEY }}"
-  MACOS_P12_BASE64: "${{ secrets.MACOS_P12_BASE64 }}"
   UPLOAD_ARTIFACT: 'true'
-  SIGN_BASE_URL: "${{ secrets.SIGN_BASE_URL }}"
-  STATUS_URL: "${{ secrets.GENURL }}/updategh"
-
+  BUILD_PROFILE: public-support
 jobs:
   setup:
-    uses: ./.github/workflows/fetch-encrypted-secrets.yml
+    uses: ./.github/workflows/prepare-direct-build.yml
     with:
-      zip_url_json: ${{ inputs.zip_url }}
-
+      profile: public-support
+      platform: linux
+      source_version: ${{ inputs.version }}
+      app_version: ${{ inputs.app_version }}
+    secrets: inherit
   generate-bridge-linux:
     uses: ./.github/workflows/bridge.yml
     with:
       version: ${{ inputs.version }}
-
+      source-ref: ${{ needs.setup.outputs.source_sha }}
+    needs: setup
   build-rustdesk-linux:
     needs: [generate-bridge-linux, setup]
     name: build rustdesk linux ${{ matrix.job.target }}
@@ -66,51 +60,29 @@ jobs:
       matrix:
         # use a high level qemu-user-static
         job:
-          - {
-              arch: x86_64,
-              target: x86_64-unknown-linux-gnu,
-              distro: ubuntu18.04,
-              on: ubuntu-22.04,
-              deb_arch: amd64,
-              vcpkg-triplet: x64-linux,
-            }
-          - {
-            arch: aarch64,
-            target: aarch64-unknown-linux-gnu,
-            distro: ubuntu18.04,
-            on: ubuntu-22.04-arm,
-            deb_arch: arm64,
-            vcpkg-triplet: arm64-linux,
-          }
+          - {arch: x86_64, target: x86_64-unknown-linux-gnu, distro: ubuntu18.04, on: ubuntu-22.04, deb_arch: amd64, vcpkg-triplet: x64-linux}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
-        
-      - uses: actions/download-artifact@v8
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: encrypted-secrets-zip
 
       - name: Load Secrets
-        uses: ./.github/actions/decrypt-secrets
+        uses: ./.github/actions/load-public-config
         with:
           zip_password: ${{ secrets.ZIP_PASSWORD }}
 
+          profile: public-support
       - name: Export GitHub Actions cache environment variables
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
           script: |
             core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
             core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
-
-      - name: Set rdgen value
-        if: ${{ env.rdgen == 'true' }}
-        run: |
-          echo "STATUS_URL=${{ secrets.GENURL }}/updategh" >> $GITHUB_ENV
-
-      - name: Set rdgen value
-        if: ${{ env.rdgen == 'false' }}
-        run: |
-          echo "STATUS_URL=${{ env.apiServer }}/api/updategh" >> $GITHUB_ENV
 
       - name: Maximize build space
         run: |
@@ -122,31 +94,28 @@ jobs:
           if [[ "${{ matrix.job.arch }}" == "x86_64" ]]; then
             sudo apt-get install -y qemu-user-static
           fi
-      
+
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y imagemagick
 
       - name: Checkout source code
-        if: ${{ env.VERSION != 'master' }}
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: rustdesk/rustdesk
-          ref: refs/tags/${{ env.VERSION }}
+          ref: ${{ needs.setup.outputs.source_sha }}
           submodules: recursive
 
-      - name: Checkout source code
-        if: ${{ env.VERSION == 'master' }}
-        uses: actions/checkout@v7
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: rustdesk/rustdesk
-          submodules: recursive
-
-      # RustDesk 1.5.4+ compiles DRM capture into every Linux Flutter build
-      # and bundles libdrmtap in the stock package (build.py grew --no-drm and
-      # build_libdrmtap_so; the old opt-in --drm variant is gone). Older tags
-      # keep the stock feature list: they have no DRM to bundle.
+          persist-credentials: false
+          path: rdgen-tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: branding-assets
+          path: rdgen-branding
       - name: Detect DRM support
         shell: bash
         run: |
@@ -157,7 +126,6 @@ jobs:
           fi
 
       - name: Set custom app version
-        continue-on-error: true
         if: ${{ inputs.app_version != '' }}
         shell: bash
         run: |
@@ -165,30 +133,13 @@ jobs:
           sed -i '/name = "rustdesk"/ {n; s/version = ".*"/version = "${{ inputs.app_version }}"/}' ./Cargo.lock
           grep '^version = ' ./Cargo.toml
 
-      - name: Apply allow_custom_update patch
-        continue-on-error: true
-        if: ${{ env.update_public_key != '' }}
-        shell: bash
-        run: |
-          curl -sSL -o allow_custom_update.py https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/allow_custom_update.py
-          python3 allow_custom_update.py \
-            --rustdesk-root . \
-            --update-url "${{ env.downloadLink}}/api/version/latest" \
-            --ed25519-public-key "${{ env.update_public_key }}"
-
-      - name: Set Swap Space
-        if: ${{ matrix.job.arch == 'x86_64' }}
-        uses: pierotofy/set-swap-space@master
-        with:
-          swap-size-gb: 12
-
       - name: Free Space
         run: |
           df -h
           free -m
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         if: matrix.job.arch == 'x86_64' || env.UPLOAD_ARTIFACT == 'true'
         with:
           toolchain: ${{ env.RUST_VERSION }}
@@ -207,23 +158,15 @@ jobs:
 
       - name: Restore bridge files
         if: matrix.job.arch == 'x86_64' || env.UPLOAD_ARTIFACT == 'true'
-        uses: actions/download-artifact@master
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: bridge-artifact
           path: ./
 
       # vcpkg 2026.07.29's SPDX scripts require CMake 4.3+, but this ARM64 runner selects CMake 3.31.
-      - name: Install CMake for vcpkg on Linux ARM64
-        if: matrix.job.arch == 'aarch64' && env.UPLOAD_ARTIFACT == 'true'
-        run: |
-          python3 -m pip install --user "cmake==${VCPKG_CMAKE_VERSION}"
-          user_base="$(python3 -m site --user-base)"
-          "${user_base}/bin/cmake" --version
-          echo "${user_base}/bin" >> "${GITHUB_PATH}"
-
       - name: Restore vcpkg installed cache
         if: matrix.job.arch == 'x86_64' || env.UPLOAD_ARTIFACT == 'true'
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: /opt/artifacts/vcpkg/installed
           key: vcpkg-linux-${{ env.VCPKG_COMMIT_ID }}-${{ matrix.job.vcpkg-triplet }}
@@ -232,7 +175,7 @@ jobs:
 
       - name: Setup vcpkg
         if: matrix.job.arch == 'x86_64' || env.UPLOAD_ARTIFACT == 'true'
-        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        uses: lukka/run-vcpkg@c44e6faf1a63061f4191a7cca2814d3873963165 # v11
         with:
           vcpkgDirectory: /opt/artifacts/vcpkg
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
@@ -260,15 +203,14 @@ jobs:
 
       - name: Save vcpkg installed cache
         if: matrix.job.arch == 'x86_64' || env.UPLOAD_ARTIFACT == 'true'
-        uses: actions/cache/save@v6
-        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: /opt/artifacts/vcpkg/installed
           key: vcpkg-linux-${{ env.VCPKG_COMMIT_ID }}-${{ matrix.job.vcpkg-triplet }}
 
       - name: icon stuff
         if: ${{ env.iconlink_url != 'false' }}
-        uses: nick-fields/retry@v4
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60
         with:
           timeout_minutes: 5
           max_attempts: 3
@@ -278,7 +220,7 @@ jobs:
             mv ./res/icon.ico ./res/icon.ico.bak
             mv ./res/icon.png ./res/icon.png.bak
             mv ./res/tray-icon.ico ./res/tray-icon.ico.bak
-            wget -O ./res/icon.png ${{ env.iconlink_url }}/get_png?filename=${{ env.iconlink_file }}"&"uuid=${{ env.iconlink_uuid }}
+            cp rdgen-branding/icon.png ./res/icon.png
             # flutter_launcher_icons 0.13.1 (package:image 4.x) throws a
             # RangeError while decoding indexed-colour PNGs (issue #615), which
             # simple logos often are. Normalise to 8-bit RGBA before any
@@ -303,7 +245,6 @@ jobs:
 
       - name: change appname to custom
         if: env.appname != 'rustdesk'
-        continue-on-error: true
         shell: bash
         run: |
           sed -i -e 's|description = "RustDesk Remote Desktop"|description = "${{ env.appname }}"|' ./Cargo.toml
@@ -319,7 +260,6 @@ jobs:
 
       - name: change company name
         if: env.compname != 'Purslane Ltd'
-        continue-on-error: true
         shell: bash
         run: |
           sed -i -e 's|Purslane Tech Pte. Ltd.|${{ env.compname }}|' ./flutter/lib/desktop/pages/desktop_setting_page.dart
@@ -332,9 +272,8 @@ jobs:
           sed -i -e 's|Purslane Ltd.|${{ env.compname }}|' ./libs/portable/Cargo.toml
           sed -i -e 's|Purslane Ltd.|${{ env.compname }}|' ./src/ui/index.tis
           sed -i -e 's|Purslane Ltd|${{ env.compname }}|' ./src/main.rs
-          
+
       - name: set server, serverPort, key, and apiserver
-        continue-on-error: true
         shell: bash
         env:
           SERVER_DOMAIN: ${{ env.server }}
@@ -382,33 +321,19 @@ jobs:
           echo "=== Verification ==="
           grep -nE "RENDEZVOUS_PORT|RELAY_PORT|WS_" ./libs/hbb_common/src/config.rs
 
-      - name: allow custom.txt
-        uses: nick-fields/retry@v4
-        with:
-          timeout_minutes: 5
-          max_attempts: 3
-          retry_wait_seconds: 15
-          shell: bash
-          command: |
-            wget https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/allowCustom.py
-            python allowCustom.py
-            wget https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/forcePresetPassword.py
-            python forcePresetPassword.py
-            wget https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/removeSetupServerTip.diff
-            git apply removeSetupServerTip.diff
-            echo -n '${{ env.custom }}' > ./custom_.txt
-
+      - name: Embed incoming-only attended CLIENT policy
+        shell: bash
+        run: "python3 rdgen-tools/.github/patches/embedPublicConfig.py\ngit apply rdgen-tools/.github/patches/removeSetupServerTip.diff\n"
       - name: apply theme colors
         shell: bash
         run: |
-          wget https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/themeColors.py
+          cp ./rdgen-tools/.github/patches/themeColors.py .
           python themeColors.py
-          
+
       - name: change url to custom
         if: env.urlLink != 'https://rustdesk.com'
-        continue-on-error: true
         shell: bash
-        run: |  
+        run: |
           sed -i -e 's|Homepage: https://rustdesk.com|Homepage: ${{ env.urlLink }}|' ./build.py
           sed -i -e "s|launchUrl(Uri.parse('https://rustdesk.com'));|launchUrl(Uri.parse('${{ env.urlLink }}'));|" ./flutter/lib/common.dart
           sed -i -e "s|launchUrlString('https://rustdesk.com');|launchUrlString('${{ env.urlLink }}');|" ./flutter/lib/desktop/pages/desktop_setting_page.dart
@@ -419,7 +344,6 @@ jobs:
 
       - name: change download link to custom
         if: env.downloadLink != 'https://rustdesk.com/download'
-        continue-on-error: true
         shell: bash
         run: |
           sed -i -e 's|https://rustdesk.com/download|${{ env.downloadLink }}|' ./flutter/lib/desktop/pages/desktop_home_page.dart
@@ -427,7 +351,6 @@ jobs:
           sed -i -e 's|https://rustdesk.com/download|${{ env.downloadLink }}|' ./src/ui/index.tis
 
       - name: fix connection delay
-        continue-on-error: true
         if: ${{ env.delayFix == 'true' }}
         shell: bash
         run: |
@@ -443,38 +366,25 @@ jobs:
 
       - name: use X for offline display instead of orange circle
         if: env.xOffline == 'true'
-        uses: nick-fields/retry@v4
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60
         with:
           timeout_minutes: 5
           max_attempts: 3
           retry_wait_seconds: 15
           shell: bash
           command: |
-            wget https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/xoffline.py
+            cp ./rdgen-tools/.github/patches/xoffline.py .
             python xoffline.py
 
-      - name: hide-cm
-        if: env.hidecm == 'true'
-        uses: nick-fields/retry@v4
-        with:
-          timeout_minutes: 5
-          max_attempts: 3
-          retry_wait_seconds: 15
-          shell: bash
-          command: |
-            wget https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/hidecm.diff
-            git apply hidecm.diff
-        
       - name: removeNewVersionNotif
-        continue-on-error: true
         if: env.removeNewVersionNotif == 'true'
-        run: | 
+        run: |
           sed -i -e 's|updateUrl.isNotEmpty|false|' ./flutter/lib/desktop/pages/desktop_home_page.dart
           #sed -i '/let (request, url) =/,/Ok(())/{/Ok(())/!d}' ./src/common.rs
 
       - name: Restore bridge files
         if: matrix.job.arch == 'x86_64' || env.UPLOAD_ARTIFACT == 'true'
-        uses: actions/download-artifact@master
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: bridge-artifact
           path: ./
@@ -504,7 +414,7 @@ jobs:
         with:
           arch: ${{ matrix.job.arch }}
           distro: ${{ matrix.job.distro }}
-          githubToken: ${{ github.token }}
+          githubToken: ''
           setup: |
             ls -l "${PWD}"
             ls -l /opt/artifacts/vcpkg/installed
@@ -555,12 +465,14 @@ jobs:
             ls -l ./
             tree -L 3 /opt/artifacts/vcpkg/installed
           run: |
+            set -euo pipefail
             # disable git safe.directory
             git config --global --add safe.directory "*"
             # rust
             pushd /opt
             # do not use rustup, because memory overflow in qemu
             wget -O rust.tar.gz https://static.rust-lang.org/dist/rust-${{env.RUST_TOOLCHAIN_VERSION}}-${{ matrix.job.target }}.tar.gz
+            echo '473978b6f8ff216389f9e89315211c6b683cf95a966196e7914b46e8cf0d74f6  rust.tar.gz' | sha256sum -c -
             tar -zxvf rust.tar.gz > /dev/null && rm rust.tar.gz
             cd rust-${{env.RUST_TOOLCHAIN_VERSION}}-${{ matrix.job.target }} && ./install.sh
             rm -rf rust-${{env.RUST_TOOLCHAIN_VERSION}}-${{ matrix.job.target }}
@@ -602,7 +514,7 @@ jobs:
             sed -ie 's|\({home}/{p}/{app_name0}2\?.toml\)|\\"\1\\"|g' src/platform/linux.rs
             sed -ie 's|\(/root/{p}/\)|\\"\1\\"|g' src/platform/linux.rs
 
-            cargo build --lib $JOBS --features "$FEATURES" --release
+            cargo build --locked --lib $JOBS --features "$FEATURES" --release
             rm -rf target/release/deps target/release/build
             rm -rf ~/.cargo
 
@@ -623,6 +535,7 @@ jobs:
             popd
             pushd /opt
             wget https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${{ env.FLUTTER_VERSION }}-stable.tar.xz
+            echo 'a7c82f551a9eae018e078f6bb186171e5a77920d35a3d75a61d9a593d0a9e4ae  flutter_linux_3.24.5-stable.tar.xz' | sha256sum -c -
             tar xf flutter_linux_${{ env.FLUTTER_VERSION }}-stable.tar.xz
             case ${{ matrix.job.arch }} in
               aarch64)
@@ -661,18 +574,8 @@ jobs:
             chmod 777 output -R
             export CARGO_INCREMENTAL=0
             export DEB_ARCH=${{ matrix.job.deb_arch }}
-            mkdir -p flutter/tmpdeb/usr/share/rustdesk
-            cp ./custom_.txt ./flutter/tmpdeb/usr/share/rustdesk/custom_.txt
-            # With a custom app name the launcher and bundle live in
-            # /usr/share/<appname>/, not /usr/share/rustdesk/. RustDesk reads
-            # custom_.txt from the executable's directory, so stage a copy
-            # there as well or every custom setting is ignored.
-            if [ "${{ env.appname }}" != "rustdesk" ]; then
-              mkdir -p "flutter/tmpdeb/usr/share/${{ env.appname }}"
-              cp ./custom_.txt "flutter/tmpdeb/usr/share/${{ env.appname }}/custom_.txt"
-            fi
             if [[ "${{ env.logolink_url }}" != "false" ]]; then
-              wget -O ./flutter/assets/logo.png ${{ env.logolink_url }}/get_png?filename=${{ env.logolink_file }}"&"uuid=${{ env.logolink_uuid }}
+              cp /workspace/rdgen-branding/logo.png ./flutter/assets/logo.png
             fi
             if [[ "${{ env.iconlink_url }}" != "false" ]]; then
               mv ./flutter/assets/icon.svg ./flutter/assets/icon.svg.bak
@@ -740,37 +643,22 @@ jobs:
             fi
 
             python3 ./build.py --flutter --skip-cargo
-            # Fail loudly if the custom config is not next to the executable.
-            # RustDesk only reads custom_.txt from current_exe().parent(), and a
-            # missing file silently disables every baked setting.
+            # Verify the branded launcher was included in the package.
             if [ "${{ env.appname }}" = "rustdesk" ]; then
               expected_dir="usr/share/rustdesk"
             else
               expected_dir="usr/share/${{ env.appname }}"
             fi
             for name in *.deb; do
-              dpkg-deb -c "$name" | grep -q "$expected_dir/custom_.txt" || {
-                echo "::error::$name does not contain $expected_dir/custom_.txt"
-                exit 1
-              }
-              dpkg-deb -c "$name" | grep -q "$expected_dir/${{ env.appname }}" || {
+              # Read the complete listing before matching: grep -q can close
+              # a pipe early and make dpkg-deb fail under pipefail.
+              contents="$(dpkg-deb -c "$name")"
+              grep -Fq "$expected_dir/${{ env.appname }}" <<< "$contents" || {
                 echo "::error::$name does not contain $expected_dir/${{ env.appname }}"
                 exit 1
               }
               mv "$name" /workspace/output/"${{ env.filename }}-${{ matrix.job.arch }}.deb"
             done
-
-            # rpm/suse/arch package the flutter BUNDLE (not tmpdeb), so the deb's
-            # custom_.txt never reaches them. Copy it into the bundle too, so the
-            # baked password/permissions land in every format.
-            BUNDLE=flutter/build/linux/x64/release/bundle
-            [ "${{ matrix.job.arch }}" = "aarch64" ] && BUNDLE=flutter/build/linux/arm64/release/bundle
-            cp ./custom_.txt "$BUNDLE/custom_.txt"
-            test -f "$BUNDLE/custom_.txt" || {
-              echo "::error::custom_.txt missing from bundle ($BUNDLE); RPM/Arch clients would ignore every custom setting"
-              exit 1
-            }
-            ls -l "$BUNDLE/custom_.txt"
 
             # rpm package
             echo -e "start packaging fedora package"
@@ -804,7 +692,8 @@ jobs:
             # pinned checkout) has it, so verify both rpms carry it.
             if [[ "${{ env.DRM_IN_STOCK_BUILD }}" == "true" ]]; then
               for name in /workspace/output/*.rpm; do
-                if ! rpm -qlp "$name" | grep -qx /usr/lib/rustdesk/libdrmtap.so.0; then
+                contents="$(rpm -qlp "$name")"
+                if ! grep -Fxq /usr/lib/rustdesk/libdrmtap.so.0 <<< "$contents"; then
                   echo "::error::$name has no /usr/lib/rustdesk/libdrmtap.so.0"
                   exit 1
                 fi
@@ -838,113 +727,63 @@ jobs:
       # only x86_64 for arch since we can not find newest arm64 docker image to build
       # old arch image does not make sense for arch since it is "arch" which always update to date
       # and failed to makepkg arm64 on x86_64
-      - name: Patch archlinux PKGBUILD
-        continue-on-error: true
-        if: matrix.job.arch == 'x86_64' && env.UPLOAD_ARTIFACT == 'true' && env.VERSION != 'master'
-        run: |
-          sed -i "s/x86_64/${{ matrix.job.arch }}/g" res/PKGBUILD
-          if [[ "${{ matrix.job.arch }}" == "aarch64" ]]; then
-            sed -i "s/x86_64/aarch64/g" ./res/PKGBUILD
-          fi
-          if [ "${{ env.appname }}" != "rustdesk" ]; then
-            # PKGBUILD installs the bundle under /usr/share/rustdesk and links
-            # /usr/bin/rustdesk; build.py renamed the executable to the custom
-            # app name, so move the install dir and both sides of the symlink.
-            sed -i "s|/usr/share/rustdesk/rustdesk|/usr/share/${{ env.appname }}/${{ env.appname }}|g" res/PKGBUILD
-            sed -i "s|/usr/share/rustdesk|/usr/share/${{ env.appname }}|g" res/PKGBUILD res/pacman_install
-            sed -i "s|usr/bin/rustdesk|usr/bin/${{ env.appname }}|g" res/PKGBUILD
-          fi
-
-      - name: Build archlinux package
-        continue-on-error: true
-        if: matrix.job.arch == 'x86_64' && env.UPLOAD_ARTIFACT == 'true' && env.VERSION != 'master'
-        uses: rustdesk-org/arch-makepkg-action@master
+      - name: Archive corresponding patched source
+        shell: bash
+        run: python3 rdgen-tools/.github/scripts/archive_source.py
+        env:
+          SOURCE_SHA: ${{ needs.setup.outputs.source_sha }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          packages:
-          scripts: |
-            cd res && HBB=`pwd`/.. FLUTTER=1 makepkg -f
-
-      - name: Rename archlinux package
-        continue-on-error: true
-        if:  matrix.job.arch == 'x86_64' && env.UPLOAD_ARTIFACT == 'true' && env.VERSION != 'master'
-        run: |
-          cp ./res/rustdesk-${{ env.VERSION }}-0-x86_64.pkg.tar.zst ./output/${{ env.filename }}-${{ matrix.job.arch }}.pkg.tar.zst
-
-      - name: send file to rdgen server
-        if: ${{ env.rdgen == 'true' }}
-        uses: nick-fields/retry@v4
+          name: linux-packaging-source
+          path: packaging-source.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          timeout_minutes: 10
-          max_attempts: 3
-          retry_wait_seconds: 15
-          shell: bash
-          command: |
-            curl -i -X POST -H "Content-Type: multipart/form-data" -H "Authorization: Bearer ${{ env.token }}" -F "file=@./output/${{ env.filename }}-${{ matrix.job.arch }}.deb" -F "uuid=${{ env.uuid }}" ${{ secrets.GENURL }}/save_custom_client
-            curl -i -X POST -H "Content-Type: multipart/form-data" -H "Authorization: Bearer ${{ env.token }}" -F "file=@./output/${{ env.filename }}-${{ matrix.job.arch }}.rpm" -F "uuid=${{ env.uuid }}" ${{ secrets.GENURL }}/save_custom_client
-            curl -i -X POST -H "Content-Type: multipart/form-data" -H "Authorization: Bearer ${{ env.token }}" -F "file=@./output/${{ env.filename }}-suse-${{ matrix.job.arch }}.rpm" -F "uuid=${{ env.uuid }}" ${{ secrets.GENURL }}/save_custom_client
-            curl -i -X POST -H "Content-Type: multipart/form-data" -H "Authorization: Bearer ${{ env.token }}" -F "file=@./output/${{ env.filename }}-${{ matrix.job.arch }}.pkg.tar.zst" -F "uuid=${{ env.uuid }}" ${{ secrets.GENURL }}/save_custom_client || true
-
-      - name: send file to api server
-        if: ${{ env.rdgen == 'false' }}
-        uses: nick-fields/retry@v4
-        with:
-          timeout_minutes: 10
-          max_attempts: 3
-          retry_wait_seconds: 15
-          shell: bash
-          command: |
-            curl -i -X POST -H "Content-Type: multipart/form-data" -H "Authorization: Bearer ${{ env.token }}" -F "file=@./output/${{ env.filename }}-${{ matrix.job.arch }}.deb" ${{ env.apiServer }}/api/save_custom_client
-            curl -i -X POST -H "Content-Type: multipart/form-data" -H "Authorization: Bearer ${{ env.token }}" -F "file=@./output/${{ env.filename }}-${{ matrix.job.arch }}.rpm" ${{ env.apiServer }}/api/save_custom_client
-            curl -i -X POST -H "Content-Type: multipart/form-data" -H "Authorization: Bearer ${{ env.token }}" -F "file=@./output/${{ env.filename }}-suse-${{ matrix.job.arch }}.rpm" ${{ env.apiServer }}/api/save_custom_client
-            curl -i -X POST -H "Content-Type: multipart/form-data" -H "Authorization: Bearer ${{ env.token }}" -F "file=@./output/${{ env.filename }}-${{ matrix.job.arch }}.pkg.tar.zst" ${{ env.apiServer }}/api/save_custom_client || true
-
-      - name: Upload deb
-        uses: actions/upload-artifact@master
-        if: env.UPLOAD_ARTIFACT == 'true'
-        with:
-          name: ${{ env.filename }}-${{ matrix.job.arch }}.deb
-          path: ./output/${{ env.filename }}-${{ matrix.job.arch }}.deb
-
+          name: linux-packages-x86_64
+          path: output/*
+          if-no-files-found: error
+          retention-days: 7
   build-appimage:
     name: Build appimage ${{ matrix.job.target }}
-    needs: [build-rustdesk-linux]
+    needs:
+      - setup
+      - build-rustdesk-linux
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
         job:
-          - { target: x86_64-unknown-linux-gnu, arch: x86_64 }
-          - { target: aarch64-unknown-linux-gnu, arch: aarch64 }
+          - {target: x86_64-unknown-linux-gnu, arch: x86_64}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
-        
-      - uses: actions/download-artifact@v8
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: encrypted-secrets-zip
 
       - name: Load Secrets
-        uses: ./.github/actions/decrypt-secrets
+        uses: ./.github/actions/load-public-config
         with:
           zip_password: ${{ secrets.ZIP_PASSWORD }}
 
+          profile: public-support
       - name: Checkout source code
-        if: ${{ env.VERSION != 'master' }}
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: rustdesk/rustdesk
-          ref: refs/tags/${{ env.VERSION }}
+          ref: ${{ needs.setup.outputs.source_sha }}
           submodules: recursive
 
-      - name: Checkout source code
-        if: ${{ env.VERSION == 'master' }}
-        uses: actions/checkout@v7
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          repository: rustdesk/rustdesk
-          submodules: recursive
-
+          name: branding-assets
+          path: rdgen-branding
       - name: Set custom app version
-        continue-on-error: true
         if: ${{ inputs.app_version != '' }}
         shell: bash
         run: |
@@ -952,30 +791,19 @@ jobs:
           sed -i '/name = "rustdesk"/ {n; s/version = ".*"/version = "${{ inputs.app_version }}"/}' ./Cargo.lock
           grep '^version = ' ./Cargo.toml
 
-      - name: Apply allow_custom_update patch
-        continue-on-error: true
-        if: ${{ env.update_public_key != '' }}
-        shell: bash
-        run: |
-          curl -sSL -o allow_custom_update.py https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/allow_custom_update.py
-          python3 allow_custom_update.py \
-            --rustdesk-root . \
-            --update-url "${{ env.downloadLink}}/api/version/latest" \
-            --ed25519-public-key "${{ env.update_public_key }}"
-
       - name: Download Binary
-        uses: actions/download-artifact@master
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: ${{ env.filename }}-${{ matrix.job.arch }}.deb
-          path: .
+          name: linux-packages-x86_64
+          path: packages
 
       - name: Rename Binary
         run: |
-          mv ${{ env.filename }}-${{ matrix.job.arch }}.deb appimage/rustdesk.deb
+          cp packages/${{ env.filename }}-x86_64.deb appimage/rustdesk.deb
 
       - name: icon stuff
         if: ${{ env.iconlink_url != 'false' }}
-        uses: nick-fields/retry@v4
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60
         with:
           timeout_minutes: 5
           max_attempts: 3
@@ -985,7 +813,7 @@ jobs:
             mv ./res/icon.ico ./res/icon.ico.bak
             mv ./res/icon.png ./res/icon.png.bak
             mv ./res/tray-icon.ico ./res/tray-icon.ico.bak
-            wget -O ./res/icon.png ${{ env.iconlink_url }}/get_png?filename=${{ env.iconlink_file }}"&"uuid=${{ env.iconlink_uuid }}
+            cp rdgen-branding/icon.png ./res/icon.png
             mv ./res/32x32.png ./res/32x32.png.bak
             mv ./res/64x64.png ./res/64x64.png.bak
             mv ./res/128x128.png ./res/128x128.png.bak
@@ -1022,7 +850,7 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y libarchive-tools libfuse2
           sudo pip3 install "setuptools_scm<10"
-          sudo pip3 install git+https://github.com/rustdesk-org/appimage-builder.git
+          sudo pip3 install git+https://github.com/rustdesk-org/appimage-builder.git@4ea36c95c6f3e29ff3c35807c1651ba353302f21
           pushd appimage
           sudo appimage-builder --skip-tests --recipe ./AppImageBuilder-${{ matrix.job.arch }}.yml
           # recipe output is <name>-<version>-<arch>.AppImage, where <version> is the
@@ -1041,248 +869,35 @@ jobs:
           sudo mv "$src" "./$dest"
           popd
 
-      - name: send file to rdgen server
-        if: ${{ env.rdgen == 'true' }}
-        uses: nick-fields/retry@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          timeout_minutes: 10
-          max_attempts: 3
-          retry_wait_seconds: 15
-          shell: bash
-          command: |
-            curl -i -X POST -H "Content-Type: multipart/form-data" -H "Authorization: Bearer ${{ env.token }}" -F "file=@./appimage/${{ env.filename }}-${{ matrix.job.arch }}.AppImage" -F "uuid=${{ env.uuid }}" ${{ secrets.GENURL }}/save_custom_client
-          
-      - name: send file to api server
-        if: ${{ env.rdgen == 'false' }}
-        uses: nick-fields/retry@v4
-        with:
-          timeout_minutes: 10
-          max_attempts: 3
-          retry_wait_seconds: 15
-          shell: bash
-          command: |
-            curl -i -X POST -H "Content-Type: multipart/form-data" -H "Authorization: Bearer ${{ env.token }}" -F "file=@./appimage/${{ env.filename }}-${{ matrix.job.arch }}.AppImage" ${{ env.apiServer }}/api/save_custom_client
-
-  build-flatpak:
-    name: Build flatpak ${{ matrix.job.target }}${{ matrix.job.suffix }}
+          name: linux-appimage-x86_64
+          path: appimage/*.AppImage
+          if-no-files-found: error
+          retention-days: 7
+  finish:
     needs:
       - build-rustdesk-linux
-    runs-on: ${{ matrix.job.on }}
-    strategy:
-      fail-fast: false
-      matrix:
-        job:
-          - {
-              target: x86_64-unknown-linux-gnu,
-              distro: ubuntu22.04,
-              on: ubuntu-22.04,
-              arch: x86_64,
-              suffix: "",
-            }
-          - {
-              target: aarch64-unknown-linux-gnu,
-              # try out newer flatpak since error of "error: Nothing matches org.freedesktop.Platform in remote flathub"
-              distro: ubuntu22.04,
-              on: ubuntu-22.04-arm,
-              arch: aarch64,
-              suffix: "",
-            }
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v7
-        
-      - uses: actions/download-artifact@v8
-        with:
-          name: encrypted-secrets-zip
-
-      - name: Load Secrets
-        uses: ./.github/actions/decrypt-secrets
-        with:
-          zip_password: ${{ secrets.ZIP_PASSWORD }}
-
-      - name: Checkout source code
-        if: ${{ env.VERSION != 'master' }}
-        uses: actions/checkout@v7
-        with:
-          repository: rustdesk/rustdesk
-          ref: refs/tags/${{ env.VERSION }}
-          submodules: recursive
-
-      - name: Checkout source code
-        if: ${{ env.VERSION == 'master' }}
-        uses: actions/checkout@v7
-        with:
-          repository: rustdesk/rustdesk
-          submodules: recursive
-
-      - name: Set custom app version
-        continue-on-error: true
-        if: ${{ inputs.app_version != '' }}
-        shell: bash
-        run: |
-          sed -i -e 's|^version = ".*"|version = "${{ inputs.app_version }}"|' ./Cargo.toml
-          sed -i '/name = "rustdesk"/ {n; s/version = ".*"/version = "${{ inputs.app_version }}"/}' ./Cargo.lock
-          grep '^version = ' ./Cargo.toml
-
-      - name: Apply allow_custom_update patch
-        continue-on-error: true
-        if: ${{ env.update_public_key != '' }}
-        shell: bash
-        run: |
-          curl -sSL -o allow_custom_update.py https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/allow_custom_update.py
-          python3 allow_custom_update.py \
-            --rustdesk-root . \
-            --update-url "${{ env.downloadLink}}/api/version/latest" \
-            --ed25519-public-key "${{ env.update_public_key }}"
-
-      - name: Download Binary
-        uses: actions/download-artifact@master
-        with:
-          name: ${{ env.filename }}-${{ matrix.job.arch }}.deb
-          path: .
-
-      - name: Rename Binary
-        run: |
-          mv ${{ env.filename }}-${{ matrix.job.arch }}.deb flatpak/rustdesk.deb
-
-      - uses: rustdesk-org/run-on-arch-action@d3fcfbb632b84cf7f6bc772bfaaa2c2f4f8789a8
-        name: Build rustdesk flatpak package for ${{ matrix.job.arch }}
-        continue-on-error: false
-        timeout-minutes: 30
-        id: flatpak
-        with:
-          arch: ${{ matrix.job.arch }}
-          distro: ${{ matrix.job.distro }}
-          githubToken: ${{ github.token }}
-          setup: |
-            ls -l "${PWD}"
-          dockerRunArgs: |
-            --volume "${PWD}:/workspace"
-          shell: /bin/bash
-          install: |
-            apt-get update -y
-            apt-get install -y git flatpak flatpak-builder
-          run: |
-            # Flatpak app IDs are reverse-DNS without spaces, and the two seds
-            # below would re-match an inserted name containing "RustDesk"
-            # (e.g. MyRustDesk -> MyMyRustDesk), so rewrite via placeholders
-            # and keep a space-free ID for the manifest and the bundle.
-            BUNDLE_ID="com.rustdesk.RustDesk"
-            if [ "${{ env.appname }}" != "rustdesk" ] && [ "${{ env.appname }}" != "RustDesk" ]; then
-              # Same as the AppImage job: the manifest's source path is rewritten to
-              # <appname>.deb by the seds below, so the file must carry that name, and
-              # the deb is moved aside first because `flatpak/*` globs it too.
-              mv flatpak/rustdesk.deb /tmp/flatpak-payload.deb
-              sed -ie "s|rustdesk|@@RDGEN_FLAT_0@@|g" flatpak/*
-              sed -ie "s|RustDesk|@@RDGEN_FLAT_1@@|g" flatpak/*
-              sed -ie "s|@@RDGEN_FLAT_0@@|${{ env.appname }}|g" flatpak/*
-              sed -ie "s|@@RDGEN_FLAT_1@@|${{ env.appname }}|g" flatpak/*
-              mv /tmp/flatpak-payload.deb "flatpak/${{ env.appname }}.deb"
-              # The manifest's other source is the metainfo file. Those same seds rewrote
-              # the REFERENCE to it without renaming the file on disk, so only the name
-              # is left to fix; its contents are already rewritten.
-              # Flatpak app IDs are reverse-DNS names: every dot-separated
-              # segment may only use [A-Za-z0-9_] and must not start with a
-              # digit, and only the final segment may contain '-'. appname is a
-              # free-form display name (for example "My-Company"), so derive the
-              # ID from a sanitised copy instead of letting flatpak-builder
-              # reject "com.My-Company.My-Company" with "Only last name segment
-              # can contain -". Anything that still sanitises to nothing (all
-              # digits/symbols) falls back to "app".
-              FLAT="$(printf '%s' "${{ env.appname }}" | tr -d ' ' | sed -E 's/[^A-Za-z0-9_-]+/_/g; s/^[^A-Za-z]+//; s/-+$//')"
-              if [ -z "$FLAT" ]; then
-                FLAT="app"
-              fi
-              FLAT_VENDOR="${FLAT//-/_}"
-              BUNDLE_ID="com.${FLAT_VENDOR}.${FLAT}"
-              sed -ie "s|\"id\": \"com[^\"]*\"|\"id\": \"${BUNDLE_ID}\"|" flatpak/rustdesk.json
-              sed -ie "s|\"path\": \"com[^\"]*\.metainfo\.xml\"|\"path\": \"${BUNDLE_ID}.metainfo.xml\"|" flatpak/rustdesk.json
-              sed -ie "s|<id>com[^<]*</id>|<id>${BUNDLE_ID}</id>|" flatpak/*.metainfo.xml
-              mv flatpak/com.rustdesk.RustDesk.metainfo.xml \
-                 "flatpak/${BUNDLE_ID}.metainfo.xml"
-            fi
-            # disable git safe.directory
-            git config --global --add safe.directory "*"
-            pushd /workspace
-            # flatpak deps
-            flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-            # package
-            pushd flatpak
-            git clone https://github.com/flathub/shared-modules.git --depth=1
-            flatpak-builder --user --install-deps-from=flathub -y --force-clean --repo=repo ./build ./rustdesk.json
-            flatpak build-bundle ./repo ${{ env.filename }}-${{ matrix.job.arch }}.flatpak "$BUNDLE_ID"
-
-      - name: send file to rdgen server
-        if: ${{ env.rdgen == 'true' }}
-        uses: nick-fields/retry@v4
-        with:
-          timeout_minutes: 10
-          max_attempts: 3
-          retry_wait_seconds: 15
-          shell: bash
-          command: |
-            curl -i -X POST -H "Content-Type: multipart/form-data" -H "Authorization: Bearer ${{ env.token }}" -F "file=@./flatpak/${{ env.filename }}-${{ matrix.job.arch }}.flatpak" -F "uuid=${{ env.uuid }}" ${{ secrets.GENURL }}/save_custom_client
-          
-      - name: send file to api server
-        if: ${{ env.rdgen == 'false' }}
-        uses: nick-fields/retry@v4
-        with:
-          timeout_minutes: 10
-          max_attempts: 3
-          retry_wait_seconds: 15
-          shell: bash
-          command: |
-            curl -i -X POST -H "Content-Type: multipart/form-data" -H "Authorization: Bearer ${{ env.token }}" -F "file=@./flatpak/${{ env.filename }}-${{ matrix.job.arch }}.flatpak" ${{ env.apiServer }}/api/save_custom_client
-
-  deploy:
-    needs: [build-rustdesk-linux,build-flatpak,build-appimage]
-    if: always()
+      - build-appimage
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v7
-        
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: encrypted-secrets-zip
-
-      - name: Load Secrets
-        uses: ./.github/actions/decrypt-secrets
+          name: linux-packages-x86_64
+          path: downloads
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          zip_password: ${{ secrets.ZIP_PASSWORD }}
-
-      - name: Finalize and Cleanup zip/json
-        if: always() # Run even if previous steps fail
-        continue-on-error: true
-        uses: fjogeleit/http-request-action@v2
+          name: linux-appimage-x86_64
+          path: downloads
+      - name: Validate packages and create checksums
+        shell: bash
+        run: "set -euo pipefail\ntest -n \"$(find downloads -name '*.deb' -print -quit)\"\ntest -n \"$(find downloads -name '*.AppImage' -print -quit)\"\nfor file in downloads/*.deb;
+          do dpkg-deb --info \"$file\"; done\nfor file in downloads/*; do test -s \"$file\"; (cd downloads && sha256sum \"$(basename \"$file\")\") > \"$file.sha256\"; done\n"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          url: "${{ secrets.GENURL }}/cleanzip"
-          method: 'POST'
-          customHeaders: '{"Content-Type": "application/json"}'
-          data: '{"uuid": "${{ env.uuid }}"}'
-
-      - name: Set rdgen value
-        if: ${{ env.rdgen == 'true' }}
-        run: |
-          echo "STATUS_URL=${{ secrets.GENURL }}/updategh" >> $GITHUB_ENV
-
-      - name: Set rdgen value
-        if: ${{ env.rdgen == 'false' }}
-        run: |
-          echo "STATUS_URL=${{ env.apiServer }}/api/updategh" >> $GITHUB_ENV
-
-      - uses: geekyeggo/delete-artifact@v6
-        continue-on-error: true
-        with:
-            name: ${{ env.filename }}-*.deb
-
-  cleanup:
-    needs: [build-rustdesk-linux,build-flatpak,build-appimage,deploy]
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    if: always()
-    steps:
-      - name: Delete secrets artifact
-        uses: geekyeggo/delete-artifact@v6
-        with:
-          name: encrypted-secrets-zip
+          name: client-built-linux-x86_64
+          path: downloads/*
+          if-no-files-found: error
+          retention-days: 7
+permissions:
+  contents: read

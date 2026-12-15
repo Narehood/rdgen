@@ -1,16 +1,24 @@
 name: Custom Windows Client Generator
-run-name: Custom Windows Client Generator
-on: 
+run-name: Qutzl Support | windows | ${{ inputs.profile }} | ${{ inputs.app_version || inputs.version }}
+on:
   workflow_dispatch:
     inputs:
+      profile:
+        description: Client preset (technician artifacts stay encrypted)
+        required: true
+        default: public-support
+        type: choice
+        options:
+          - public-support
+          - technician
+      signing_check_only:
+        description: 'Verify Windows signing with a test DLL; skip all client builds'
+        required: false
+        default: false
+        type: boolean
       version:
-        description: 'version to buld'
-        required: true
-        default: ''
-        type: string
-      zip_url:
-        description: 'url to zip of json'
-        required: true
+        description: 'version to build'
+        required: false
         default: ''
         type: string
       app_version:
@@ -20,6 +28,26 @@ on:
         type: string
 
 
+      resume_from_run:
+        description: Reuse a successfully signed payload from this run
+        type: string
+        default: ''
+        required: false
+      resume_build_commit:
+        description: Exact source commit for the reused payload
+        type: string
+        default: ''
+        required: false
+      validate_from_run:
+        description: Run installer acceptance checks on previously signed packages
+        type: string
+        default: ''
+        required: false
+      validate_build_commit:
+        description: Exact source commit of the signed packages
+        type: string
+        default: ''
+        required: false
 env:
   SCITER_RUST_VERSION: "1.75" # https://github.com/rustdesk/rustdesk/discussions/7503, also 1.78 has ABI change which causes our sciter version not working, https://blog.rust-lang.org/2024/03/30/i128-layout-update.html
   RUST_VERSION: "1.75" # sciter failed on m1 with 1.78 because of https://blog.rust-lang.org/2024/03/30/i128-layout-update.html
@@ -28,10 +56,9 @@ env:
   SCITER_NASM_DEBVERSION: "2.15.05-1"
   LLVM_VERSION: "15.0.6"
   FLUTTER_VERSION: "3.24.5"
-  ANDROID_FLUTTER_VERSION: "3.24.5" 
+  ANDROID_FLUTTER_VERSION: "3.24.5"
   # for arm64 linux because official Dart SDK does not work
   FLUTTER_ELINUX_VERSION: "3.16.9"
-  TAG_NAME: "${{ inputs.upload-tag }}"
   VCPKG_BINARY_SOURCES: "clear"
   # vcpkg version: 2024.07.12
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
@@ -39,27 +66,34 @@ env:
   VERSION: "${{ inputs.version }}"
   NDK_VERSION: "r28c"
   #signing keys env variable checks
-  ANDROID_SIGNING_KEY: "${{ secrets.ANDROID_SIGNING_KEY }}"
-  MACOS_P12_BASE64: "${{ secrets.MACOS_P12_BASE64 }}"
   UPLOAD_ARTIFACT: 'true'
-  SIGN_BASE_URL: "${{ secrets.SIGN_BASE_URL }}"
-  STATUS_URL: "${{ secrets.GENURL }}/updategh"
-
-
+  BUILD_PROFILE: ${{ inputs.profile }}
 jobs:
+  verify-signing:
+    if: inputs.signing_check_only
+    uses: ./.github/workflows/verify-windows-signing.yml
+    permissions:
+      contents: read
+      id-token: write
   setup:
-    uses: ./.github/workflows/fetch-encrypted-secrets.yml
+    if: "!inputs.signing_check_only && inputs.resume_from_run == '' && inputs.validate_from_run == ''"
+    uses: ./.github/workflows/prepare-direct-build.yml
     with:
-      zip_url_json: ${{ inputs.zip_url }}
-
+      profile: ${{ inputs.profile }}
+      platform: windows
+      source_version: ${{ inputs.version }}
+      app_version: ${{ inputs.app_version }}
+    secrets: inherit
   generate-bridge:
     uses: ./.github/workflows/bridge.yml
     with:
       version: ${{ inputs.version }}
 
+      source-ref: ${{ needs.setup.outputs.source_sha }}
+    needs: setup
   build-RustDeskTempTopMostWindow:
     needs: setup
-    uses: ./.github/workflows/third-party-RustDeskTempTopMostWindow.yml
+    uses: ./.github/workflows/build-public-privacy.yml
     with:
       rustdesk-version: ${{ inputs.version }}
       upload-artifact: true
@@ -67,6 +101,7 @@ jobs:
       configuration: Release
       platform: x64
       target_version: Windows10
+      profile: ${{ inputs.profile }}
     secrets: inherit
     strategy:
       fail-fast: false
@@ -81,72 +116,48 @@ jobs:
         job:
           # - { target: i686-pc-windows-msvc        , os: windows-2022                  }
           # - { target: x86_64-pc-windows-gnu       , os: windows-2022                  }
-          - {
-              target: x86_64-pc-windows-msvc,
-              os: windows-2022,
-              arch: x86_64,
-              flutter-arch: x64,
-              vcpkg-triplet: x64-windows-static,
-              build-args: "--vram",
-            }
+          - {target: x86_64-pc-windows-msvc, os: windows-2022, arch: x86_64, flutter-arch: x64, vcpkg-triplet: x64-windows-static, build-args: "--vram"}
           # - { target: aarch64-pc-windows-msvc, os: windows-2022, arch: aarch64 }
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
-        
-      - uses: actions/download-artifact@v8
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: encrypted-secrets-zip
 
       - name: Load Secrets
-        uses: ./.github/actions/decrypt-secrets
+        uses: ./.github/actions/load-public-config
         with:
           zip_password: ${{ secrets.ZIP_PASSWORD }}
 
-      - name: Finalize and Cleanup zip/json
-        if: always() # Run even if previous steps fail
-        continue-on-error: true
-        uses: fjogeleit/http-request-action@v2
-        with:
-          url: "${{ secrets.GENURL }}/cleanzip"
-          method: 'POST'
-          customHeaders: '{"Content-Type": "application/json"}'
-          data: '{"uuid": "${{ env.uuid }}"}'
-
+          profile: ${{ inputs.profile }}
       - name: Export GitHub Actions cache environment variables
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9
         with:
           script: |
             core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
             core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
-      
-      - name: Set rdgen value
-        if: ${{ env.rdgen == 'true' }}
-        run: |
-          echo "STATUS_URL=${{ secrets.GENURL }}/updategh" >> $env:GITHUB_ENV
-
-      - name: Set rdgen value
-        if: ${{ env.rdgen == 'false' }}
-        run: |
-          echo "STATUS_URL=${{ env.apiServer }}/api/updategh" >> $env:GITHUB_ENV
 
       - name: Checkout source code
-        if: ${{ env.VERSION != 'master' }}
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: rustdesk/rustdesk
-          ref: refs/tags/${{ env.VERSION }}
+          ref: ${{ needs.setup.outputs.source_sha }}
           submodules: recursive
 
-      - name: Checkout source code
-        if: ${{ env.VERSION == 'master' }}
-        uses: actions/checkout@v7
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: rustdesk/rustdesk
-          submodules: recursive
-
+          persist-credentials: false
+          path: rdgen-tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: branding-assets
+          path: ${{ runner.temp }}/rdgen-branding
       - name: Set custom app version
-        continue-on-error: true
         if: ${{ inputs.app_version != '' }}
         shell: bash
         run: |
@@ -155,18 +166,17 @@ jobs:
           grep '^version = ' ./Cargo.toml
 
       - name: Apply allow_custom_update patch
-        continue-on-error: true
         if: ${{ env.update_public_key != '' }}
         shell: bash
         run: |
-          curl -sSL -o allow_custom_update.py https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/allow_custom_update.py
+          cp "./rdgen-tools/.github/patches/allow_custom_update.py" allow_custom_update.py
           python3 allow_custom_update.py \
             --rustdesk-root . \
             --update-url "${{ env.downloadLink}}/api/version/latest" \
             --ed25519-public-key "${{ env.update_public_key }}"
 
       - name: Restore bridge files
-        uses: actions/download-artifact@master
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: bridge-artifact
           path: ./
@@ -181,10 +191,9 @@ jobs:
         run: |
           sed -i -e 's|2ded7f146437a761ffe6981e2f742038f85ca68d|08a471bb8ceccdd50483c81cdfa8b81b07b14b87|' ./flutter/pubspec.lock
           sed -i -e 's|2ded7f146437a761ffe6981e2f742038f85ca68d|08a471bb8ceccdd50483c81cdfa8b81b07b14b87|' ./flutter/pubspec.yaml
-      
+
       - name: change appname to custom
         if: env.appname != 'rustdesk'
-        continue-on-error: true
         shell: bash
         run: |
           # ./Cargo.toml
@@ -210,10 +219,14 @@ jobs:
           # so the powered_by_me translations are left alone.
           find ./src/lang -name "*.rs" -exec sed -i -e 's|RustDesk|${{ env.appname }}|' {} \;
           sed -i -e 's|RustDesk|${{ env.appname }}|' ./res/msi/Package/License.rtf
-          
+
+      - name: Separate install identity and friendly Windows display name
+        shell: bash
+        run: |
+          python rdgen-tools/.github/patches/isolateWindowsInstall.py
+          python rdgen-tools/.github/scripts/windows_display_name.py
       - name: fix registry if appname has a space
         if: contains(env.appname, ' ')
-        continue-on-error: true
         shell: bash
         run: |
           #./src/platform/windows.rs
@@ -230,11 +243,10 @@ jobs:
           sed -i -e 's|{subkey}|\\\"{subkey}\\\"|' ./src/platform/windows.rs
           sed -i -e 's|reg delete HKEY_CLASSES_ROOT\\\\.{ext} /f|reg delete \\\"HKEY_CLASSES_ROOT\\\\.{ext}\\\" /f|' ./src/platform/windows.rs
           sed -i -e 's|reg delete HKEY_CLASSES_ROOT\\\\{ext} /f|reg delete \\\"HKEY_CLASSES_ROOT\\\\{ext}\\\" /f|' ./src/platform/windows.rs
-          
+
 
       - name: change company name
         if: env.compname != 'Purslane Ltd'
-        continue-on-error: true
         shell: bash
         run: |
           sed -i -e 's|Purslane Tech Pte. Ltd.|${{ env.compname }}|' ./flutter/lib/desktop/pages/desktop_setting_page.dart
@@ -253,10 +265,9 @@ jobs:
           sed -i -e 's|Purslane Ltd|${{ env.compname }}|' ./libs/portable/Cargo.toml
           sed -i -e 's|Purslane Ltd|${{ env.compname }}|' ./res/msi/Package/License.rtf
           sed -i -e 's|Purslane Ltd|${{ env.compname }}|' ./src/main.rs
-             
+
       - name: change url to custom
         if: env.urlLink != 'https://rustdesk.com'
-        continue-on-error: true
         shell: bash
         run: |
           sed -i -e 's|Homepage: https://rustdesk.com|Homepage: ${{ env.urlLink }}|' ./build.py
@@ -270,7 +281,6 @@ jobs:
 
       - name: change download link to custom
         if: env.downloadLink != 'https://rustdesk.com/download'
-        continue-on-error: true
         shell: bash
         run: |
           sed -i -e 's|https://rustdesk.com/download|${{ env.downloadLink }}|' ./flutter/lib/desktop/pages/desktop_home_page.dart
@@ -280,7 +290,6 @@ jobs:
           sed -i -e 's|$downloadUrl/$downloadFile|${{ env.downloadLink }}|' ./flutter/lib/desktop/widgets/update_progress.dart
 
       - name: set server, serverPort, key, and apiserver
-        continue-on-error: true
         shell: bash
         env:
           SERVER_DOMAIN: ${{ env.server }}
@@ -330,26 +339,14 @@ jobs:
           # ./flutter/pubspec.yaml
           #sed -i '/intl:/a \ \ archive: ^3.6.1' ./flutter/pubspec.yaml
 
-      - name: allow custom.txt
-        uses: nick-fields/retry@v4
-        with:
-          timeout_minutes: 5
-          max_attempts: 3
-          retry_wait_seconds: 15
-          shell: pwsh
-          command: |
-            Invoke-WebRequest -Uri https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/allowCustom.py -OutFile allowCustom.py
-            python allowCustom.py
-            Invoke-WebRequest -Uri https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/forcePresetPassword.py -OutFile forcePresetPassword.py
-            python forcePresetPassword.py
-            # Remove Setup Server Tip
-            Invoke-WebRequest -Uri https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/removeSetupServerTip.diff -OutFile removeSetupServerTip.diff
-            git apply removeSetupServerTip.diff
-
+      - name: Embed immutable attended-support policy
+        shell: bash
+        run: |
+          python rdgen-tools/.github/patches/embedPublicConfig.py
       - name: apply theme colors
         shell: pwsh
         run: |
-          Invoke-WebRequest -Uri https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/themeColors.py -OutFile themeColors.py
+          Copy-Item -LiteralPath "./rdgen-tools/.github/patches/themeColors.py" -Destination themeColors.py
           python themeColors.py
 
       - name: Patch remote printer port to spool file
@@ -402,7 +399,7 @@ jobs:
                       print("Warning: RD_PRINTER_PORT not matched in RemotePrinter.cpp")
 
       - name: Install LLVM and Clang
-        uses: KyleMayes/install-llvm-action@v2
+        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0  # v2
         with:
           version: ${{ env.LLVM_VERSION }}
 
@@ -416,7 +413,7 @@ jobs:
           }
 
       - name: Install flutter
-        uses: subosito/flutter-action@v2.12.0 #https://github.com/subosito/flutter-action/issues/277
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225  # v2.12.0
         with:
           channel: "stable"
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -440,30 +437,32 @@ jobs:
           fi
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: ${{ env.SCITER_RUST_VERSION }}
           targets: ${{ matrix.job.target }}
           components: "rustfmt"
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2
         with:
           prefix-key: ${{ matrix.job.os }}
 
+        if: inputs.profile == 'public-support'
       - name: Restore vcpkg installed cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: C:\vcpkg\installed
           key: vcpkg-windows-${{ env.VCPKG_COMMIT_ID }}-${{ matrix.job.vcpkg-triplet }}
           restore-keys: |
             vcpkg-windows-${{ env.VCPKG_COMMIT_ID }}-
 
+        if: inputs.profile == 'public-support'
       - name: Setup vcpkg
-        uses: lukka/run-vcpkg@v11
+        uses: lukka/run-vcpkg@c44e6faf1a63061f4191a7cca2814d3873963165  # v11
         with:
           vcpkgDirectory: C:\vcpkg
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
-          doNotCache: false
+          doNotCache: ${{ inputs.profile == 'technician' }}
 
       - name: Install vcpkg dependencies
         env:
@@ -486,22 +485,22 @@ jobs:
         shell: bash
 
       - name: Save vcpkg installed cache
-        uses: actions/cache/save@v6
-        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: C:\vcpkg\installed
           key: vcpkg-windows-${{ env.VCPKG_COMMIT_ID }}-${{ matrix.job.vcpkg-triplet }}
-          
+
+        if: inputs.profile == 'public-support'
       - name: magick stuff
         if: ${{ env.iconlink_url != 'false' }}
-        uses: nick-fields/retry@v4
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4
         with:
           timeout_minutes: 5
           max_attempts: 3
           retry_wait_seconds: 15
           shell: pwsh
           command: |
-            Invoke-WebRequest -Uri ${{ env.iconlink_url }}/get_png?filename=${{ env.iconlink_file }}"&"uuid=${{ env.iconlink_uuid }} -OutFile ./res/iconx.png 
+            Copy-Item -LiteralPath "${{ runner.temp }}/rdgen-branding/icon.png" -Destination ./res/iconx.png
             mv ./res/icon.ico ./res/icon.ico.bak
             mv ./res/icon.png ./res/icon.png.bak
             mv ./res/tray-icon.ico ./res/tray-icon.ico.bak
@@ -532,7 +531,6 @@ jobs:
 
 
       - name: fix connection delay
-        continue-on-error: true
         if: ${{ env.delayFix == 'true' }}
         shell: bash
         run: |
@@ -548,21 +546,20 @@ jobs:
 
       - name: use X for offline display instead of orange circle
         if: env.xOffline == 'true'
-        uses: nick-fields/retry@v4
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4
         with:
           timeout_minutes: 5
           max_attempts: 3
           retry_wait_seconds: 15
           shell: pwsh
           command: |
-            Invoke-WebRequest -Uri https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/xoffline.py -OutFile xoffline.py
+            Copy-Item -LiteralPath "./rdgen-tools/.github/patches/xoffline.py" -Destination xoffline.py
             python xoffline.py
 
       - name: removeNewVersionNotif
-        continue-on-error: true
         if: env.removeNewVersionNotif == 'true'
         shell: bash
-        run: | 
+        run: |
           sed -i -e 's|updateUrl.isNotEmpty|false|' ./flutter/lib/desktop/pages/desktop_home_page.dart
           #sed -i '/let (request, url) =/,/Ok(())/{/Ok(())/!d}' ./src/common.rs
 
@@ -578,7 +575,6 @@ jobs:
 
       - name: replace flutter icons
         if: ${{ env.iconlink_url != 'false' }}
-        continue-on-error: true
         run: |
           cd ./flutter
           #flutter pub upgrade win32
@@ -590,12 +586,13 @@ jobs:
           cd ..
 
       - name: Checkout printer-adapter crate
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: bryangerlach/rdgen
-          ref: master
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
           path: ./temp-repo
 
+          persist-credentials: false
       - name: Move printer-adapter into place
         shell: pwsh
         run: |
@@ -612,13 +609,13 @@ jobs:
           # Windows: build RustDesk
           python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec ${{ matrix.job.build-args }}
           mv ./flutter/build/windows/x64/runner/Release ./rustdesk
- 
+
           # Download usbmmidd_v2.zip and extract it to ./rustdesk
           Invoke-WebRequest -Uri https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip -OutFile usbmmidd_v2.zip
           Expand-Archive usbmmidd_v2.zip -DestinationPath . -Force
           Remove-Item -Path usbmmidd_v2\Win32 -Recurse
           Remove-Item -Path "usbmmidd_v2\deviceinstaller64.exe", "usbmmidd_v2\deviceinstaller.exe", "usbmmidd_v2\usbmmidd.bat"
-          mv -Force .\usbmmidd_v2 ./rustdesk   
+          mv -Force .\usbmmidd_v2 ./rustdesk
 
           # Download and install driver package
           try {
@@ -648,7 +645,6 @@ jobs:
 
       - name: icon stuff
         if: ${{ env.iconlink_url != 'false' }}
-        continue-on-error: true
         run: |
           mv ./rustdesk/data/flutter_assets/assets/icon.svg ./rustdesk/data/flutter_assets/assets/icon.svg.bak
           magick ./res/icon.png ./rustdesk/data/flutter_assets/assets/icon.svg
@@ -660,7 +656,7 @@ jobs:
 
       - name: logo stuff
         if: ${{ env.logolink_url != 'false' }}
-        uses: nick-fields/retry@v4
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4
         with:
           timeout_minutes: 5
           max_attempts: 3
@@ -668,12 +664,11 @@ jobs:
           shell: pwsh
           continue_on_error: true
           command: |
-            Invoke-WebRequest -Uri ${{ env.logolink_url }}/get_png?filename=${{ env.logolink_file }}"&"uuid=${{ env.logolink_uuid }} -OutFile ./rustdesk/data/flutter_assets/assets/logo.png
+            Copy-Item -LiteralPath "${{ runner.temp }}/rdgen-branding/logo.png" -Destination ./rustdesk/data/flutter_assets/assets/logo.png
 
       - name: find Runner.res
         # Windows: find Runner.res (compiled from ./flutter/windows/runner/Runner.rc), copy to ./Runner.res
         # Runner.rc does not contain actual version, but Runner.res does
-        continue-on-error: true
         shell: bash
         run: |
           runner_res=$(find . -name "Runner.res");
@@ -687,154 +682,257 @@ jobs:
           fi
 
       - name: Download RustDeskTempTopMostWindow artifacts
-        uses: actions/download-artifact@master
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: env.UPLOAD_ARTIFACT == 'true'
         with:
           name: topmostwindow-artifacts
           path: "./rustdesk"
-      
-      - name: zip dlls
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          Compress-Archive -Path ./rustdesk/*.dll, ./rustdesk/*.exe -DestinationPath ./rustdesk/unsigned_files.zip -CompressionLevel Fastest
-
-      - name: sign dlls
-        continue-on-error: true
+      - uses: ./rdgen-tools/.github/actions/upload-client-artifact
+        with:
+          name: windows-unsigned-payload
+          path: rustdesk
+          retention-days: 7
+          profile: ${{ inputs.profile }}
+          password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}
+      - name: Archive patched packaging source
         shell: bash
         run: |
-          if [ ! -z "${{ secrets.SIGN_BASE_URL }}" ] && [ ! -z "${{ secrets.SIGN_API_KEY }}" ]; then
-            curl -X POST -F "file=@./rustdesk/unsigned_files.zip" \
-              -H "X-API-KEY: ${{ secrets.SIGN_API_KEY }}" \
-              -m 900 \
-              "${{ secrets.SIGN_BASE_URL }}/sign/" -o ./rustdesk/signed_files.zip
-          else
-            echo "Signing skipped - signing URL or API key not configured"
-            cp ./rustdesk/unsigned_files.zip ./rustdesk/signed_files.zip
-          fi
-
-      - name: unzip dlls
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          Expand-Archive -Path ./rustdesk/signed_files.zip -DestinationPath ./rustdesk/ -Force
-          Remove-Item ./rustdesk/unsigned_files.zip
-          Remove-Item ./rustdesk/signed_files.zip
-
-      - name: Create custom.txt file
-        shell: bash
-        run: |
-          echo -n "${{ env.custom }}" | cat > ./rustdesk/custom_.txt
-
-      - name: Build self-extracted executable
-        shell: bash
-        if: env.UPLOAD_ARTIFACT == 'true'
-        run: |
-          mv "./rustdesk/rustdesk.exe" "./rustdesk/${{ env.appname }}.exe" || echo "rustdesk.exe"
-          sed -i '/dpiAware/d' res/manifest.xml
-          pushd ./libs/portable
-          pip3 install -r requirements.txt
-          python3 ./generate.py -f ../../rustdesk/ -o . -e "../../rustdesk/${{ env.appname }}.exe"
-          popd
-          mkdir -p ./SignOutput
-          mv ./target/release/rustdesk-portable-packer.exe "./SignOutput/rustdesk.exe"
-
-      - name: Add MSBuild to PATH
-        uses: microsoft/setup-msbuild@v3
-
-      - name: Build msi
-        continue-on-error: true
-        if: env.UPLOAD_ARTIFACT == 'true'
+          python rdgen-tools/.github/scripts/archive_source.py
         env:
-          APP_VERSION: ${{ inputs.app_version }}
-        run: |
-          # MSI ProductVersion must be numeric, so strip build metadata such as
-          # "+078" here. The client/updater keeps the full version; the MSI uses
-          # the numeric base and preprocess.py adds its own revision.
-          $msiVersion = ''
-          if ($env:APP_VERSION -match '^(\d+)\.(\d+)\.(\d+)') {
-            $msiVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
-          }
-          pushd ./res/msi
-          if ($msiVersion) {
-            python preprocess.py --app-name "${{ env.appname }}" --arp -d ../../rustdesk --version "$msiVersion"
-          } else {
-            python preprocess.py --app-name "${{ env.appname }}" --arp -d ../../rustdesk
-          }
-          nuget restore msi.sln
-          msbuild msi.sln -p:Configuration=Release -p:Platform=x64 /p:TargetVersion=Windows10
-          cp ./Package/bin/x64/Release/en-us/Package.msi ../../SignOutput/rustdesk-latest.msi
-          mv ./Package/bin/x64/Release/en-us/Package.msi ../../SignOutput/rustdesk.msi
-          sha256sum ../../SignOutput/rustdesk.msi
-
-      - name: zip exe and msi
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          Compress-Archive -Path ./SignOutput/*.exe, ./SignOutput/*.msi -DestinationPath ./SignOutput/unsigned_files.zip -CompressionLevel Fastest
-
-      - name: sign exe and msi
-        continue-on-error: true
-        shell: bash
-        run: |
-          if [ ! -z "${{ secrets.SIGN_BASE_URL }}" ] && [ ! -z "${{ secrets.SIGN_API_KEY }}" ]; then
-            curl -X POST -F "file=@./SignOutput/unsigned_files.zip" \
-              -H "X-API-KEY: ${{ secrets.SIGN_API_KEY }}" \
-              -m 900 \
-              "${{ secrets.SIGN_BASE_URL }}/sign/" -o ./SignOutput/signed_files.zip
-          else
-            echo "Signing skipped - signing URL or API key not configured"
-            cp ./SignOutput/unsigned_files.zip ./SignOutput/signed_files.zip
-          fi
-
-      - name: unzip exe and msi
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          Expand-Archive -Path ./SignOutput/signed_files.zip -DestinationPath ./SignOutput/ -Force
-          Remove-Item ./SignOutput/unsigned_files.zip
-          Remove-Item ./SignOutput/signed_files.zip
-
-      - name: rename rustdesk.exe to filename.exe
-        run: |
-          mv ./SignOutput/rustdesk.exe "./SignOutput/${{ env.filename }}.exe" || echo "rustdesk"
-
-      - name: rename rustdesk.msi to filename.msi
-        continue-on-error: true
-        run: |
-          mv ./SignOutput/rustdesk.msi "./SignOutput/${{ env.filename }}.msi" || echo "rustdesk"
-
-      - name: send file to rdgen server
-        if: ${{ env.rdgen == 'true' }}
-        uses: nick-fields/retry@v4
+          SOURCE_SHA: ${{ needs.setup.outputs.source_sha }}
+      - uses: ./rdgen-tools/.github/actions/upload-client-artifact
         with:
-          timeout_minutes: 10
-          max_attempts: 3
-          retry_wait_seconds: 15
-          shell: bash
-          command: |
-            curl -i -X POST -H "Content-Type: multipart/form-data" -H "Authorization: Bearer ${{ env.token }}" -F "file=@./SignOutput/${{ env.filename }}.exe" -F "uuid=${{ env.uuid }}" ${{ secrets.GENURL }}/save_custom_client
-            curl -i -X POST -H "Content-Type: multipart/form-data" -H "Authorization: Bearer ${{ env.token }}" -F "file=@./SignOutput/${{ env.filename }}.msi" -F "uuid=${{ env.uuid }}" ${{ secrets.GENURL }}/save_custom_client || true
-
-      - name: send file to api server
-        if: ${{ env.rdgen == 'false' }}
-        uses: nick-fields/retry@v4
-        with:
-          timeout_minutes: 10
-          max_attempts: 3
-          retry_wait_seconds: 15
-          shell: bash
-          command: |
-            curl -i -X POST -H "Content-Type: multipart/form-data" -H "Authorization: Bearer ${{ env.token }}" -F "file=@./SignOutput/${{ env.filename }}.exe" ${{ env.apiServer }}/api/save_custom_client
-            curl -i -X POST -H "Content-Type: multipart/form-data" -H "Authorization: Bearer ${{ env.token }}" -F "file=@./SignOutput/${{ env.filename }}.msi" ${{ env.apiServer }}/api/save_custom_client || true
-
-  cleanup:
-    needs: [build-for-windows-flutter]
+          name: windows-packaging-source
+          path: packaging-source.tar.gz
+          retention-days: 7
+          profile: ${{ inputs.profile }}
+          password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}
+  sign-payload:
+    needs: build-for-windows-flutter
+    uses: ./.github/workflows/sign-windows.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      artifact: windows-unsigned-payload
+      output-artifact: windows-signed-payload
+      stage: payload
+      profile: ${{ inputs.profile }}
+    secrets: inherit
+  restore-signed-build:
+    if: "!inputs.signing_check_only && inputs.resume_from_run != '' && github.repository == 'Narehood/rdgen' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/master'
+      || (github.ref == 'refs/heads/security/private-signed-builder' && contains(fromJSON(vars.BUILD_VALIDATION_COMMITS || '[]'), github.sha)))"
     runs-on: ubuntu-latest
-    continue-on-error: true
-    if: always()
+    permissions:
+      contents: read
+      actions: read
     steps:
-      - name: Delete secrets artifact
-        uses: geekyeggo/delete-artifact@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate original compiled and signed build
+        run: python3 .github/scripts/validate_windows_resume.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.resume_from_run }}
+          SOURCE_COMMIT: ${{ inputs.resume_build_commit }}
+          SOURCE_VERSION: ${{ inputs.version }}
+          APP_VERSION: ${{ inputs.app_version }}
+          BUILD_PROFILE: ${{ inputs.profile }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: encrypted-secrets-zip
+          path: restore/encrypted-secrets-zip
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.resume_from_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: encrypted-secrets-zip
+          path: restore/encrypted-secrets-zip/*
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-packaging-source
+          path: restore/windows-packaging-source
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.resume_from_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-packaging-source
+          path: restore/windows-packaging-source/*
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-signed-payload
+          path: restore/windows-signed-payload
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.resume_from_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-signed-payload
+          path: restore/windows-signed-payload/*
+          if-no-files-found: error
+          retention-days: 7
+  package-windows:
+    needs:
+      - sign-payload
+      - restore-signed-build
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: rdgen-tools
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: encrypted-secrets-zip
+      - uses: ./rdgen-tools/.github/actions/load-public-config
+        with:
+          zip_password: ${{ secrets.ZIP_PASSWORD }}
+          profile: ${{ inputs.profile }}
+      - uses: ./rdgen-tools/.github/actions/download-client-artifact
+        with:
+          name: windows-packaging-source
+          profile: ${{ inputs.profile }}
+          password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}
+      - name: Restore patched source
+        shell: bash
+        run: |-
+          python rdgen-tools/.github/scripts/extract_source.py packaging-source.tar.gz source
+      - uses: ./rdgen-tools/.github/actions/download-client-artifact
+        with:
+          name: windows-signed-payload
+          path: source/rustdesk
+          profile: ${{ inputs.profile }}
+          password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
+        with:
+          toolchain: '1.75'
+      - uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57  # v3
+      - name: Verify signed payload and build installers
+        shell: pwsh
+        run: |
+          ../rdgen-tools/.github/scripts/verify-windows.ps1 -Directory rustdesk
+          ../rdgen-tools/.github/scripts/package-windows.ps1
+        working-directory: source
+        env:
+          APP_VERSION: ${{ inputs.app_version }}
+      - uses: ./rdgen-tools/.github/actions/upload-client-artifact
+        with:
+          name: windows-unsigned-installers
+          path: source/SignOutput
+          retention-days: 7
+          profile: ${{ inputs.profile }}
+          password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}
+    if: always() && !cancelled() && ((inputs.resume_from_run == '' && needs.sign-payload.result == 'success') || (inputs.resume_from_run != '' && needs.restore-signed-build.result
+      == 'success'))
+  sign-installers:
+    needs: package-windows
+    if: always() && !cancelled() && needs.package-windows.result == 'success'
+    uses: ./.github/workflows/sign-windows.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      artifact: windows-unsigned-installers
+      output-artifact: client-signed-windows
+      stage: installers
+      profile: ${{ inputs.profile }}
+    secrets: inherit
+  restore-completed-build:
+    if: "!inputs.signing_check_only && inputs.resume_from_run == '' && inputs.validate_from_run != '' && github.repository == 'Narehood/rdgen' && github.event_name == 'workflow_dispatch'
+      && (github.ref == 'refs/heads/master' || (github.ref == 'refs/heads/security/private-signed-builder' && contains(fromJSON(vars.BUILD_VALIDATION_COMMITS || '[]'), github.sha)))"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate the original compiled and signed installers
+        run: python3 .github/scripts/validate_windows_resume.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.validate_from_run }}
+          SOURCE_COMMIT: ${{ inputs.validate_build_commit }}
+          SOURCE_VERSION: ${{ inputs.version }}
+          APP_VERSION: ${{ inputs.app_version }}
+          BUILD_PROFILE: ${{ inputs.profile }}
+          REQUIRE_SIGNED_INSTALLERS: 'true'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: client-signed-windows
+          path: restore/client-signed-windows
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.validate_from_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: client-signed-windows
+          path: restore/client-signed-windows/*
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-packaging-source
+          path: restore/windows-packaging-source
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.validate_from_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-packaging-source
+          path: restore/windows-packaging-source/*
+          if-no-files-found: error
+          retention-days: 7
+  test-installers:
+    name: Windows installation (${{ matrix.format }})
+    needs:
+      - sign-installers
+      - restore-completed-build
+    if: always() && !cancelled() && ((inputs.validate_from_run == '' && needs.sign-installers.result == 'success') || (inputs.validate_from_run != '' &&
+      needs.restore-completed-build.result == 'success'))
+    runs-on: windows-2022
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        format:
+          - exe
+          - msi
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - uses: ./.github/actions/download-client-artifact
+        with:
+          name: client-signed-windows
+          path: downloads
+          profile: ${{ inputs.profile }}
+          password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}
+      - name: Install, reinstall or repair, and uninstall the signed client
+        shell: pwsh
+        run: ./.github/scripts/test-windows-install.ps1 -Format ${{ matrix.format }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: windows-installation-check-${{ matrix.format }}
+          path: installation-results
+          retention-days: 7
+          if-no-files-found: warn
+permissions:
+  contents: read

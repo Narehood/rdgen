@@ -1,0 +1,78 @@
+name: Sign and notarize macOS clients
+on:
+  workflow_call:
+    inputs:
+      filename:
+        type: string
+        required: true
+      profile:
+        type: string
+        required: true
+    secrets:
+      PRIVATE_ARTIFACT_PASSWORD:
+        required: true
+      MACOS_P12_BASE64:
+        required: false
+      MACOS_P12_PASSWORD:
+        required: false
+      APPLE_API_KEY_ID:
+        required: false
+      APPLE_API_ISSUER:
+        required: false
+      APPLE_API_PRIVATE_KEY_BASE64:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_APP_SPECIFIC_PASSWORD:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+permissions:
+  contents: read
+jobs:
+  sign:
+    if: github.repository == 'Narehood/rdgen' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/master' || (github.ref ==
+      'refs/heads/security/private-signed-builder' && contains(fromJSON(vars.BUILD_VALIDATION_COMMITS || '[]'), github.sha)))
+    runs-on: ${{ matrix.os }}
+    environment: macos-signing
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - {arch: x86_64, os: macos-26-intel}
+          - {arch: aarch64, os: macos-26-intel}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - uses: ./.github/actions/download-client-artifact                         # v8
+        with:
+          name: macos-unsigned-${{ matrix.arch }}
+          path: unsigned
+          profile: ${{ inputs.profile }}
+          password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}
+      - name: Sign, notarize and validate app and disk image
+        env:
+          APP_ARCHIVE: unsigned/unsigned-macos-${{ matrix.arch }}.tar.gz
+          DOWNLOAD_NAME: ${{ inputs.filename }}-${{ matrix.arch }}
+          MACOS_SIGNING_IDENTITY: ${{ vars.MACOS_SIGNING_IDENTITY }}
+          MACOS_P12_BASE64: ${{ secrets.MACOS_P12_BASE64 }}
+          MACOS_P12_PASSWORD: ${{ secrets.MACOS_P12_PASSWORD }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_PRIVATE_KEY_BASE64: ${{ secrets.APPLE_API_PRIVATE_KEY_BASE64 }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: python .github/scripts/sign_macos.py
+      - uses: ./.github/actions/upload-client-artifact                         # v7
+        with:
+          name: client-signed-macos-${{ matrix.arch }}
+          path: signed
+          retention-days: 7
+          profile: ${{ inputs.profile }}
+          password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}

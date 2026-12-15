@@ -2,6 +2,17 @@
 db.sqlite3
 gunicorn.conf
 .venv
+.wrangler/
+.env
+.env.*
+!.env.example
+exe/
+png/
+temp_zips/
+data/
+data_*.json
+*.sqlite3*
 *.zip
 *.png
+!branding/qutzl-support.png
 *.zip

@@ -14,28 +14,21 @@ Including another URLconf
     1. Import the include() function: from django.urls import include, path
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
-import django
-
-from rdgenerator import views as views
-from rdgenerator import api_views as api_views
-if django.__version__.split('.')[0]>='4':
-    from django.urls import re_path as url
-else:
-    from django.conf.urls import  url, include
+from django.urls import path
+from rdgenerator import views, api_views
 
 urlpatterns = [
-    url(r'^$',views.generator_view),
-    url(r'^generator',views.generator_view),
-    url(r'^check_for_file',views.check_for_file),
-    url(r'^download',views.download),
-    url(r'^creategh',views.create_github_run),
-    url(r'^updategh',views.update_github_run),
-    url(r'^startgh',views.startgh),
-    url(r'^get_png',views.get_png),
-    url(r'^save_custom_client',views.save_custom_client),
-    url(r'^get_zip',views.get_zip),
-    url(r'^cleanzip',views.cleanup_secrets),
+    path('', views.generator_view),
+    path('generator', views.generator_view),
+    path('branding/qutzl-support.png', views.branding),
+    path('check_for_file', views.check_for_file),
+    path('download', views.download),
+    path('updategh', views.update_github_run),
+    path('get_png', views.get_png),
+    path('save_custom_client', views.save_custom_client),
+    path('get_zip', views.get_zip),
+    path('cleanzip', views.cleanup_secrets),
     # JSON API endpoints
-    url(r'^api/generate$',api_views.api_generate),
-    url(r'^api/status$',api_views.api_status),
+    path('api/generate', api_views.api_generate),
+    path('api/status', api_views.api_status),
 ]
