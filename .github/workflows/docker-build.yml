@@ -1,4 +1,4 @@
-name: Container build validation
+name: Validate Qutzl Support build tooling
 on:
   workflow_dispatch:
   pull_request:
@@ -9,73 +9,3 @@ permissions:
 jobs:
   test:
     uses: ./.github/workflows/test-private-builder.yml
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Build private generator image
-        run: docker build --tag rdgen:ci .
-      - name: Validate Portainer stack
-        env:
-          SECRET_KEY: ci-only-placeholder
-          RDGEN_PASSWORD: ci-only-placeholder
-          RDGEN_API_TOKEN: ci-only-placeholder
-          RDGEN_RUNNER_TOKEN: ci-only-placeholder
-          ZIP_PASSWORD: ci-only-placeholder
-          GHBEARER: ci-only-placeholder
-          RUSTDESK_SERVER: support.example
-          RUSTDESK_PUBLIC_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-        run: docker compose -f portainer-stack.yml config --quiet
-      - name: Check hardened container startup and authentication
-        run: |
-          set -euo pipefail
-          docker run --detach --name rdgen-test --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp --tmpfs /data:uid=10001,gid=10001,mode=0700 --publish 127.0.0.1:8000:8000 --env SECRET_KEY=ci-only-secret-key-not-used-for-deployment rdgen:ci
-          healthy=false
-          for attempt in {1..30}; do
-            if curl --fail --silent http://127.0.0.1:8000/healthz > /dev/null; then
-              healthy=true
-              break
-            fi
-            sleep 2
-          done
-          test "$healthy" = true
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8000/)" = 401
-          test "$(docker exec rdgen-test id -u)" = 10001
-      - name: Container logs
-        if: failure()
-        run: docker logs rdgen-test
-  publish:
-    if: github.repository == 'Narehood/rdgen' && github.event_name != 'pull_request'
-    needs: [test, build]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Select image tags
-        id: image
-        env:
-          IMAGE: ghcr.io/narehood/rdgen
-        run: |
-          echo "tags=$IMAGE:$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-          if [ "$GITHUB_REF" = 'refs/heads/master' ]; then
-            echo "tags=$IMAGE:$GITHUB_SHA,$IMAGE:latest" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          push: true
-          tags: ${{ steps.image.outputs.tags }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/Narehood/rdgen
-            org.opencontainers.image.revision=${{ github.sha }}

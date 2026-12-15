@@ -3,13 +3,16 @@ run-name: Custom macOS Client Generator
 on:
   workflow_dispatch:
     inputs:
+      profile:
+        description: Client preset (technician artifacts stay encrypted)
+        required: true
+        default: public-support
+        type: choice
+        options:
+          - public-support
+          - technician
       version:
         description: 'version to buld'
-        required: true
-        default: ''
-        type: string
-      zip_url:
-        description: 'url to zip of json'
         required: true
         default: ''
         type: string
@@ -39,12 +42,13 @@ env:
   NDK_VERSION: "r28c"
   #signing keys env variable checks
   UPLOAD_ARTIFACT: 'true'
+  BUILD_PROFILE: ${{ inputs.profile }}
 jobs:
   setup:
-    uses: ./.github/workflows/fetch-private-build.yml
+    uses: ./.github/workflows/prepare-direct-build.yml
     with:
-      zip_url_json: ${{ inputs.zip_url }}
-
+      profile: ${{ inputs.profile }}
+      platform: macos
       source_version: ${{ inputs.version }}
       app_version: ${{ inputs.app_version }}
     secrets: inherit
@@ -80,6 +84,7 @@ jobs:
         with:
           zip_password: ${{ secrets.ZIP_PASSWORD }}
 
+          profile: ${{ inputs.profile }}
       - name: Export GitHub Actions cache environment variables
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9
         with:
@@ -409,6 +414,7 @@ jobs:
         with:
           prefix-key: ${{ matrix.job.os }}
 
+        if: inputs.profile == 'public-support'
       - name: Magick stuff for macOS
         if: ${{ env.iconlink_url != 'false' }}
         shell: bash
@@ -553,6 +559,7 @@ jobs:
           restore-keys: |
             vcpkg-macos-${{ env.VCPKG_COMMIT_ID }}-
 
+        if: inputs.profile == 'public-support'
       - name: Setup vcpkg
         uses: lukka/run-vcpkg@c44e6faf1a63061f4191a7cca2814d3873963165  # v11
         with:
@@ -650,24 +657,26 @@ jobs:
             mv "$root/RustDesk.app" "$root/${{ env.appname }}.app"
           fi
           tar -czf "$RUNNER_TEMP/unsigned-macos-${{ matrix.job.arch }}.tar.gz" -C "$root" "${{ env.appname }}.app"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: ./rdgen-tools/.github/actions/upload-client-artifact
         with:
           name: macos-unsigned-${{ matrix.job.arch }}
           path: ${{ runner.temp }}/unsigned-macos-${{ matrix.job.arch }}.tar.gz
-          if-no-files-found: error
           retention-days: 7
+          profile: ${{ inputs.profile }}
+          password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}
       - name: Archive patched source
         shell: bash
         run: |
           python rdgen-tools/.github/scripts/archive_source.py
         env:
           SOURCE_SHA: ${{ needs.setup.outputs.source_sha }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: ./rdgen-tools/.github/actions/upload-client-artifact
         with:
           name: macos-source-${{ matrix.job.arch }}
           path: packaging-source.tar.gz
-          if-no-files-found: error
           retention-days: 7
+          profile: ${{ inputs.profile }}
+          password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}
   sign-macos:
     needs:
       - build-for-macos
@@ -675,20 +684,7 @@ jobs:
     uses: ./.github/workflows/sign-macos.yml
     with:
       filename: ${{ needs.setup.outputs.filename }}
-  deliver:
-    needs: sign-macos
-    uses: ./.github/workflows/private-delivery.yml
+      profile: ${{ inputs.profile }}
     secrets: inherit
-  publish-public-downloads:
-    needs:
-      - sign-macos
-      - setup
-    uses: ./.github/workflows/publish-downloads.yml
-    permissions:
-      contents: write
-    with:
-      platform: macos
-      filename: ${{ needs.setup.outputs.filename }}
-      source-pattern: macos-source-*
 permissions:
   contents: read

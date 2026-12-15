@@ -15,6 +15,7 @@ from .api_views import validate_generate_params
 from .models import GithubRun
 from .forms import GenerateForm
 from .policy import enforce_public_support_policy
+from .presets import BRANDING_DIRECTORY
 from .versions import is_supported_version
 from .views import generate_custom_client
 
@@ -147,6 +148,8 @@ class BuildConfigurationTests(TestCase):
                 'permanentPassword': 'should-not-ship',
                 'update_public_key': 'must-not-enable-updates',
                 'removeNewVersionNotif': False,
+                'iconbase64': 'data:image/png;base64,' + base64.b64encode(b'obsolete exported icon').decode(),
+                'logobase64': 'data:image/png;base64,' + base64.b64encode(b'obsolete exported logo').decode(),
                 'overrideManual': 'conn-type=outgoing\napprove-mode=password\npassword=should-not-ship\ncustom-rendezvous-server=bad.example\nallow-auto-update=Y',
             }, 'https://rdgen.example.internal')
         self.assertTrue(result['success'], result)
@@ -163,7 +166,9 @@ class BuildConfigurationTests(TestCase):
         self.assertEqual(custom['override-settings']['allow-auto-update'], 'N')
         self.assertEqual(config['removeNewVersionNotif'], 'true')
         self.assertEqual(config['update_public_key'], '')
-        self.assertEqual(Path('png', result['uuid'], 'icon.png').read_bytes()[:8], b'\x89PNG\r\n\x1a\n')
+        branding = (BRANDING_DIRECTORY / 'qutzl-support.png').read_bytes()
+        for name in ('icon.png', 'logo.png'):
+            self.assertEqual(Path('png', result['uuid'], name).read_bytes(), branding)
         self.assertNotEqual(custom['override-settings']['custom-rendezvous-server'], 'bad.example')
         self.assertTrue(Path('temp_zips', f"secrets_{result['uuid']}.zip").is_file())
 
@@ -186,6 +191,69 @@ class BuildConfigurationTests(TestCase):
         with mock.patch.dict(os.environ, EXPECTED_RUSTDESK_SERVER='approved.example'):
             with self.assertRaises(ValueError):
                 self.module.validate_config(config)
+
+    @override_settings(RDGEN_BUILD_PROFILE='technician')
+    def test_direct_technician_preset_needs_no_service_and_keeps_click_approval(self):
+        with mock.patch('rdgenerator.views.requests.post') as dispatch:
+            result = generate_custom_client({'version': '1.5.4'}, 'https://build.invalid', dispatch=False)
+        dispatch.assert_not_called()
+        self.assertTrue(result['success'], result)
+        with mock.patch.dict(os.environ, ZIP_PASSWORD=settings.ZIP_PASSWORD, EXPECTED_BUILD_PROFILE='technician'):
+            config = self.module.read_config(result['zip_path'])
+        custom = json.loads(base64.b64decode(config['custom']))
+        self.assertEqual(custom.get('conn-type', 'both'), 'both')
+        self.assertEqual(custom['override-settings']['approve-mode'], 'click')
+        self.assertEqual(custom['override-settings']['allow-auto-update'], 'N')
+        self.assertNotIn('password', custom)
+        branding = (BRANDING_DIRECTORY / 'qutzl-support.png').read_bytes()
+        for name in ('icon.png', 'logo.png'):
+            self.assertEqual(Path('png', result['uuid'], name).read_bytes(), branding)
+        with self.assertRaises(ValueError):
+            self.module.validate_config(config)  # A technician archive cannot become a public CLIENT build.
+
+
+class ProtectedArtifactTests(SimpleTestCase):
+    def setUp(self):
+        location = Path(__file__).resolve().parents[1] / '.github/scripts/artifact_crypto.py'
+        spec = importlib.util.spec_from_file_location('rdgen_artifact_crypto', location)
+        self.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.module)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        patcher = mock.patch.dict(os.environ, PRIVATE_ARTIFACT_PASSWORD='test-artifact-password-with-at-least-32-characters')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_encrypted_round_trip_preserves_files_and_rejects_wrong_password(self):
+        source = self.root / 'private'
+        source.mkdir()
+        payload = b'Technician client executable test payload'
+        (source / 'client.exe').write_bytes(payload)
+        archive = self.root / 'secured.zip'
+        self.module.pack(source, archive)
+        self.assertNotIn(payload, archive.read_bytes())
+        self.module.unpack(archive, self.root / 'restored')
+        self.assertEqual((self.root / 'restored/client.exe').read_bytes(), payload)
+        with mock.patch.dict(os.environ, PRIVATE_ARTIFACT_PASSWORD='wrong-password-with-at-least-32-characters'):
+            with self.assertRaises(RuntimeError):
+                self.module.unpack(archive, self.root / 'wrong')
+
+    def test_archive_cannot_write_outside_destination(self):
+        archive = self.root / 'malicious.zip'
+        with pyzipper.AESZipFile(archive, 'w', encryption=pyzipper.WZ_AES) as target:
+            target.setpassword(self.module.password())
+            target.writestr('../escape.exe', b'not allowed')
+        with self.assertRaises(ValueError):
+            self.module.unpack(archive, self.root / 'destination')
+        self.assertFalse((self.root / 'escape.exe').exists())
+
+    def test_plaintext_archive_is_rejected_for_technician_delivery(self):
+        archive = self.root / 'plaintext.zip'
+        with pyzipper.AESZipFile(archive, 'w') as target:
+            target.writestr('client.exe', b'not encrypted')
+        with self.assertRaises(ValueError):
+            self.module.unpack(archive, self.root / 'destination')
 
 
 class NativeSigningFailureTests(SimpleTestCase):

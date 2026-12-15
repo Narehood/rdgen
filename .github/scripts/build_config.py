@@ -8,7 +8,7 @@ import uuid
 
 import pyzipper
 
-FIELDS = set('server serverPort key apiServer custom uuid iconlink_url iconlink_uuid iconlink_file '
+FIELDS = set('build_profile server serverPort key apiServer custom uuid iconlink_url iconlink_uuid iconlink_file '
              'logolink_url logolink_uuid logolink_file privacylink_url privacylink_uuid '
              'privacylink_file appname genurl themeColor themeSurfaceLight themeSurfaceDark '
              'themeMeColor urlLink downloadLink delayFix rdgen xOffline removeNewVersionNotif '
@@ -35,6 +35,9 @@ def validate_config(config):
     for key, value in config.items():
         if not isinstance(value, str) or any(ord(c) < 32 for c in value):
             raise ValueError(f'Invalid value for {key}')
+    profile = os.environ.get('EXPECTED_BUILD_PROFILE', 'public-support')
+    if profile not in ('public-support', 'technician') or config['build_profile'] != profile:
+        raise ValueError('Configuration does not match the selected client preset')
     for key in ('appname', 'compname', 'filename'):
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}', config[key]):
             raise ValueError(f'Unsafe build name: {key}')
@@ -61,7 +64,8 @@ def validate_config(config):
             raise ValueError(f'The build does not match the approved {field}')
     custom = json.loads(base64.b64decode(config['custom'], validate=True))
     override = custom.get('override-settings', {})
-    if (custom.get('conn-type') != 'incoming' or custom.get('password') or custom.get('salt')
+    direction = 'incoming' if profile == 'public-support' else 'both'
+    if (custom.get('conn-type', 'both') != direction or custom.get('password') or custom.get('salt')
             or override.get('approve-mode') != 'click'
             or override.get('direct-server') != 'N'
             or override.get('allow-hide-cm') != 'N'
@@ -69,7 +73,10 @@ def validate_config(config):
             or override.get('allow-auto-update') != 'N'
             or override.get('custom-rendezvous-server') != config['server'] + ':' + config['serverPort']
             or override.get('allow-remote-config-modification') != 'N'):
-        raise ValueError('Public builds must be incoming-only and require click approval without a password')
+        raise ValueError('Client direction must match its preset and require click approval without a password')
+    for values in (custom.get('default-settings', {}), override):
+        if any(values.get(key) for key in ('password', 'salt', 'default-connect-password')):
+            raise ValueError('Attended clients cannot contain saved passwords')
 
 
 def export_config(config):

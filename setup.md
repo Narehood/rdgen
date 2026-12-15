@@ -1,12 +1,7 @@
-# Self-hosted signed client builds
+# Maintainer setup
 
-Use [the private signed builder guide](docs/private-signed-builder.md) for the
-NetBird-only Docker deployment, authenticated UI/API, Azure Windows signing,
-and Apple Developer ID signing and notarization.
+This modified RDGen fork is configured for Qutzl Support. Its build automation
+requires maintainer-controlled repository settings and signing credentials.
 
-Public-support clients are incoming-only and require click approval. Password
-access is disabled. The supported signed targets are Windows x64 and macOS
-Intel/Apple Silicon; Linux signing is deferred.
-
-The public generator at rdgen.crayoneater.org and the old USB-token signing API
-are not used by this deployment.
+See the [maintainer build guide](docs/private-signed-builder.md). There is no
+public generator service or general-purpose deployment recipe in this fork.

@@ -1,4 +1,4 @@
-"""Public client defaults and branding, without technician credentials."""
+"""Maintained Qutzl client presets and shared branding, without credentials."""
 
 import json
 from pathlib import Path
@@ -10,16 +10,23 @@ from django.core.files.base import ContentFile
 BRANDING_DIRECTORY = Path(__file__).resolve().parent.parent / 'branding'
 
 
-def public_defaults(platform=None):
-    data = json.loads((BRANDING_DIRECTORY / 'public-support.json').read_text(encoding='utf-8'))
+def preset_defaults(profile, platform=None):
+    if profile not in ('public-support', 'technician'):
+        raise ValueError('Unknown Qutzl client preset')
+    data = json.loads((BRANDING_DIRECTORY / f'{profile}.json').read_text(encoding='utf-8'))
     if platform == 'macos':
         data['platform'] = 'macos'
-        data['exename'] = 'qutzlsupport'
+        if profile == 'public-support':
+            data['exename'] = 'qutzlsupport'
     if settings.RUSTDESK_SERVER:
         data['serverIP'] = settings.RUSTDESK_SERVER
     if settings.RUSTDESK_PUBLIC_KEY:
         data['key'] = settings.RUSTDESK_PUBLIC_KEY
     return data
+
+
+def public_defaults(platform=None):
+    return preset_defaults('public-support', platform)
 
 
 def default_branding():

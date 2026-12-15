@@ -1,0 +1,65 @@
+name: Prepare signed client preset
+on:
+  workflow_call:
+    inputs:
+      profile:
+        type: string
+        required: true
+      platform:
+        type: string
+        required: true
+      source_version:
+        type: string
+        required: true
+      app_version:
+        type: string
+        default: ''
+    secrets:
+      ZIP_PASSWORD:
+        required: true
+    outputs:
+      source_sha:
+        value: ${{ jobs.prepare.outputs.source_sha }}
+      filename:
+        value: ${{ jobs.prepare.outputs.filename }}
+permissions:
+  contents: read
+jobs:
+  prepare:
+    if: github.repository == 'Narehood/rdgen' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    outputs:
+      source_sha: ${{ steps.prepare.outputs.source_sha }}
+      filename: ${{ steps.prepare.outputs.filename }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - name: Prepare configuration and blue Qutzl branding
+        id: prepare
+        run: |
+          python -m pip install -r requirements.txt
+          python .github/scripts/prepare_direct_build.py
+        env:
+          BUILD_PROFILE: ${{ inputs.profile }}
+          BUILD_PLATFORM: ${{ inputs.platform }}
+          SOURCE_VERSION: ${{ inputs.source_version }}
+          APP_VERSION: ${{ inputs.app_version }}
+          ZIP_PASSWORD: ${{ secrets.ZIP_PASSWORD }}
+          EXPECTED_RUSTDESK_SERVER: ${{ vars.RUSTDESK_SERVER }}
+          EXPECTED_RUSTDESK_KEY: ${{ vars.RUSTDESK_PUBLIC_KEY }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: encrypted-secrets-zip
+          path: secrets.zip
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: branding-assets
+          path: build-branding/*
+          if-no-files-found: error
+          retention-days: 1

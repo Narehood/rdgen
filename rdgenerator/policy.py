@@ -11,6 +11,7 @@ SAFE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}')
 SAFE_VERSION = re.compile(r'\d+\.\d+\.\d+(?:[-+][A-Za-z0-9][A-Za-z0-9.+-]*)?')
 SAFE_ADDRESS = re.compile(r'[A-Za-z0-9.:[\]-]+')
 SAFE_URL = re.compile(r'https?://[A-Za-z0-9.:[\]/%_~+=?#-]+')
+SIGNED_PROFILES = ('public-support', 'technician')
 
 
 def validate_build_input(params):
@@ -20,7 +21,7 @@ def validate_build_input(params):
         source_version == 'master' or SAFE_VERSION.fullmatch(source_version)
     )):
         errors['version'] = 'Use a release version or master.'
-    if source_version == 'master' and settings.RDGEN_BUILD_PROFILE == 'public-support':
+    if source_version == 'master' and settings.RDGEN_BUILD_PROFILE in SIGNED_PROFILES:
         errors['version'] = 'Public signed builds require an explicit RustDesk release version.'
     for field in ('appname', 'compname', 'exename'):
         value = params.get(field, '')
@@ -62,16 +63,19 @@ def validate_build_input(params):
             errors['key'] = 'Use the 32-byte base64 public key from id_ed25519.pub.'
     if params.get('platform', 'windows') not in settings.RDGEN_ALLOWED_PLATFORMS:
         errors['platform'] = 'This platform is disabled on this builder.'
-    if settings.RDGEN_BUILD_PROFILE == 'public-support' and params.get('platform', 'windows') not in ('windows', 'macos'):
+    if settings.RDGEN_BUILD_PROFILE in SIGNED_PROFILES and params.get('platform', 'windows') not in ('windows', 'macos'):
         errors['platform'] = 'The signed public-support flow currently supports Windows and macOS.'
     return errors
 
 
 def enforce_public_support_policy(custom):
-    """Apply after manual settings so those cannot undo the public-client role."""
-    if settings.RDGEN_BUILD_PROFILE != 'public-support':
+    """Apply attended-only policy after manual settings for both signed presets."""
+    if settings.RDGEN_BUILD_PROFILE not in SIGNED_PROFILES:
         return
-    custom['conn-type'] = 'incoming'
+    if settings.RDGEN_BUILD_PROFILE == 'public-support':
+        custom['conn-type'] = 'incoming'
+    else:
+        custom.pop('conn-type', None)  # Upstream's default enables both directions.
     custom.pop('password', None)
     custom.pop('salt', None)
     override = custom['override-settings']

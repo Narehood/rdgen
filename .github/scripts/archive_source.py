@@ -19,7 +19,7 @@ def include(info):
 Path('rdgen-build.json').write_text(json.dumps({
     'rustdesk_commit': os.environ['SOURCE_SHA'],
     'rdgen_commit': os.environ['GITHUB_SHA'],
-    'profile': 'public-support',
+    'profile': os.environ.get('BUILD_PROFILE', 'public-support'),
 }, indent=2) + '\n')
 with tarfile.open('packaging-source.tar.gz', 'w:gz') as archive:
     archive.add('.', arcname='.', filter=include)

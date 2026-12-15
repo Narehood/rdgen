@@ -12,14 +12,17 @@ from pathlib import Path
 import re
 
 
-def patch_source(source, encoded):
+def patch_source(source, encoded, profile='public-support'):
     config = json.loads(base64.b64decode(encoded, validate=True))
     override = config.get('override-settings', {})
-    if (config.get('conn-type') != 'incoming' or config.get('password') or config.get('salt')
+    if profile not in ('public-support', 'technician'):
+        raise ValueError('Unknown signed client preset')
+    direction = 'incoming' if profile == 'public-support' else 'both'
+    if (config.get('conn-type', 'both') != direction or config.get('password') or config.get('salt')
             or override.get('approve-mode') != 'click'
             or override.get('allow-auto-update') != 'N'
             or override.get('allow-logon-screen-password') != 'N'):
-        raise ValueError('Only attended incoming support configurations can be embedded')
+        raise ValueError('Only attended configurations matching the selected preset can be embedded')
     marker = '// RDGEN_PUBLIC_SUPPORT_CONFIG'
     constant = json.dumps(encoded)
     if marker in source:
@@ -46,4 +49,5 @@ def patch_source(source, encoded):
 
 if __name__ == '__main__':
     path = Path('src/common.rs')
-    path.write_text(patch_source(path.read_text(encoding='utf-8'), os.environ['custom']), encoding='utf-8')
+    path.write_text(patch_source(path.read_text(encoding='utf-8'), os.environ['custom'],
+                                 os.environ.get('BUILD_PROFILE', 'public-support')), encoding='utf-8')

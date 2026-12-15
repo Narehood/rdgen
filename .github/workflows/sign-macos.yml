@@ -5,6 +5,28 @@ on:
       filename:
         type: string
         required: true
+      profile:
+        type: string
+        required: true
+    secrets:
+      PRIVATE_ARTIFACT_PASSWORD:
+        required: true
+      MACOS_P12_BASE64:
+        required: false
+      MACOS_P12_PASSWORD:
+        required: false
+      APPLE_API_KEY_ID:
+        required: false
+      APPLE_API_ISSUER:
+        required: false
+      APPLE_API_PRIVATE_KEY_BASE64:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_APP_SPECIFIC_PASSWORD:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
 permissions:
   contents: read
 jobs:
@@ -25,10 +47,12 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: ./.github/actions/download-client-artifact                         # v8
         with:
           name: macos-unsigned-${{ matrix.arch }}
           path: unsigned
+          profile: ${{ inputs.profile }}
+          password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}
       - name: Sign, notarize and validate app and disk image
         env:
           APP_ARCHIVE: unsigned/unsigned-macos-${{ matrix.arch }}.tar.gz
@@ -43,9 +67,10 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: python .github/scripts/sign_macos.py
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: ./.github/actions/upload-client-artifact                         # v7
         with:
           name: client-signed-macos-${{ matrix.arch }}
-          path: signed/*
-          if-no-files-found: error
+          path: signed
           retention-days: 7
+          profile: ${{ inputs.profile }}
+          password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}

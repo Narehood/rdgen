@@ -1,0 +1,36 @@
+name: Upload client artifact
+description: Encrypt technician artifacts before storing them
+inputs:
+  name:
+    required: true
+    description: Artifact name
+  path:
+    required: true
+    description: Single file or directory to upload
+  profile:
+    required: true
+    description: Trusted workflow-selected client preset
+  password:
+    required: true
+    description: Technician artifact encryption password
+  retention-days:
+    default: '7'
+    description: Artifact retention
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      id: prepare
+      run: |
+        python -m pip install --disable-pip-version-check pyzipper==0.4.0
+        python "$GITHUB_ACTION_PATH/../../scripts/artifact_crypto.py" upload
+      env:
+        ARTIFACT_PROFILE: ${{ inputs.profile }}
+        ARTIFACT_PATH: ${{ inputs.path }}
+        PRIVATE_ARTIFACT_PASSWORD: ${{ inputs.password }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ steps.prepare.outputs.path }}
+        if-no-files-found: error
+        retention-days: ${{ inputs.retention-days }}

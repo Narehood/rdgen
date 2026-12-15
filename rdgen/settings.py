@@ -32,8 +32,8 @@ RDGEN_BUILD_PROFILE = os.environ.get('RDGEN_BUILD_PROFILE', 'public-support')
 RDGEN_ALLOWED_PLATFORMS = os.environ.get('RDGEN_ALLOWED_PLATFORMS', 'windows,macos').split(',')
 RUSTDESK_SERVER = os.environ.get('RUSTDESK_SERVER', '')
 RUSTDESK_PUBLIC_KEY = os.environ.get('RUSTDESK_PUBLIC_KEY', '')
-if RDGEN_BUILD_PROFILE not in ('public-support', 'private'):
-    raise ImproperlyConfigured('RDGEN_BUILD_PROFILE must be public-support or private.')
+if RDGEN_BUILD_PROFILE not in ('public-support', 'technician', 'private'):
+    raise ImproperlyConfigured('RDGEN_BUILD_PROFILE must be public-support, technician or private.')
 GHUSER = os.environ.get("GHUSER", '')
 GHBEARER = os.environ.get("GHBEARER", '')
 GENURL = os.environ.get("GENURL", '')

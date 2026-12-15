@@ -7,6 +7,9 @@ inputs:
   zip_path:
     default: secrets.zip
     description: Configuration archive path
+  profile:
+    default: public-support
+    description: Trusted workflow-selected client preset
 runs:
   using: composite
   steps:
@@ -21,4 +24,5 @@ runs:
       env:
         ZIP_PASSWORD: ${{ inputs.zip_password }}
         ZIP_PATH: ${{ inputs.zip_path }}
+        EXPECTED_BUILD_PROFILE: ${{ inputs.profile }}
         PYTHONUTF8: '1'

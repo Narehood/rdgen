@@ -26,6 +26,9 @@ on:
         description: 'TargetVersion'
         required: true
         type: string
+      profile:
+        type: string
+        default: public-support
 env:
   project_path: WindowInjection/WindowInjection.vcxproj
 
@@ -50,6 +53,7 @@ jobs:
         with:
           zip_password: ${{ secrets.ZIP_PASSWORD }}
 
+          profile: ${{ inputs.profile }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: branding-assets

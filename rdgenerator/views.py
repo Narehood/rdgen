@@ -18,8 +18,8 @@ from .forms import GenerateForm, HEX_COLOR_RE
 from .advanced_keys import ADVANCED_KEYS
 from .models import GithubRun
 from .versions import latest_release_version
-from .policy import enforce_public_support_policy, validate_build_input
-from .presets import BRANDING_DIRECTORY, default_branding, public_defaults
+from .policy import SIGNED_PROFILES, enforce_public_support_policy, validate_build_input
+from .presets import BRANDING_DIRECTORY, default_branding, preset_defaults, public_defaults
 from django.views.decorators.http import require_POST
 from PIL import Image
 from urllib.parse import quote
@@ -74,7 +74,7 @@ def get_full_url(request):
     return f"{_settings.PROTOCOL}://{request.get_host()}"
 
 
-def generate_custom_client(params, full_url):
+def generate_custom_client(params, full_url, *, dispatch=True):
     """
     Core generation logic shared by web form and JSON API.
 
@@ -86,8 +86,8 @@ def generate_custom_client(params, full_url):
         dict with 'success' key. On success: also includes 'uuid', 'filename', 'platform', 'log_url'.
         On failure: includes 'error' and optionally 'status_code'.
     """
-    if _settings.RDGEN_BUILD_PROFILE == 'public-support':
-        params = {**public_defaults(params.get('platform')), **params}
+    if _settings.RDGEN_BUILD_PROFILE in SIGNED_PROFILES:
+        params = {**preset_defaults(_settings.RDGEN_BUILD_PROFILE, params.get('platform')), **params}
     errors = validate_build_input(params)
     if errors:
         return {'success': False, 'error': '; '.join(f'{k}: {v}' for k, v in errors.items()), 'status_code': 400}
@@ -112,13 +112,13 @@ def generate_custom_client(params, full_url):
     # the self-hosted update URL instead.
     if update_public_key:
         removeNewVersionNotif = False
-    if _settings.RDGEN_BUILD_PROFILE == 'public-support':
+    if _settings.RDGEN_BUILD_PROFILE in SIGNED_PROFILES:
         removeNewVersionNotif = True
         update_public_key = ''
     server = params.get('serverIP', '') or _settings.RUSTDESK_SERVER
     serverPort = params.get('serverPort', '')
     key = params.get('key', '') or _settings.RUSTDESK_PUBLIC_KEY
-    if _settings.RDGEN_BUILD_PROFILE == 'public-support' and (not server or not key):
+    if _settings.RDGEN_BUILD_PROFILE in SIGNED_PROFILES and (not server or not key):
         return {'success': False, 'error': 'A self-hosted RustDesk server and its public key are required.', 'status_code': 400}
     apiServer = params.get('apiServer', '')
     urlLink = params.get('urlLink', '')
@@ -197,11 +197,10 @@ def generate_custom_client(params, full_url):
     myuuid = str(uuid.uuid4())
 
     try:
-        iconfile = params.get('iconfile')
-        if not iconfile:
-            iconfile = params.get('iconbase64')
-        if not iconfile and _settings.RDGEN_BUILD_PROFILE == 'public-support':
+        if _settings.RDGEN_BUILD_PROFILE in SIGNED_PROFILES:
             iconfile = default_branding()
+        else:
+            iconfile = params.get('iconfile') or params.get('iconbase64')
         iconlink_url, iconlink_uuid, iconlink_file = save_png(iconfile,myuuid,full_url,"icon.png")
     except:
         logger.info("failed to get icon, using default")
@@ -209,11 +208,10 @@ def generate_custom_client(params, full_url):
         iconlink_uuid = "false"
         iconlink_file = "false"
     try:
-        logofile = params.get('logofile')
-        if not logofile:
-            logofile = params.get('logobase64')
-        if not logofile and _settings.RDGEN_BUILD_PROFILE == 'public-support':
+        if _settings.RDGEN_BUILD_PROFILE in SIGNED_PROFILES:
             logofile = default_branding()
+        else:
+            logofile = params.get('logofile') or params.get('logobase64')
         logolink_url, logolink_uuid, logolink_file = save_png(logofile,myuuid,full_url,"logo.png")
     except:
         logger.info("failed to get logo")
@@ -359,7 +357,7 @@ def generate_custom_client(params, full_url):
         apply_manual_settings(overrideManual, decodedCustom['override-settings'])
 
     enforce_public_support_policy(decodedCustom)
-    if _settings.RDGEN_BUILD_PROFILE == 'public-support':
+    if _settings.RDGEN_BUILD_PROFILE in SIGNED_PROFILES:
         override['custom-rendezvous-server'] = f'{server}:{serverPort}'
         override['api-server'] = apiServer
     
@@ -388,6 +386,7 @@ def generate_custom_client(params, full_url):
             url = 'https://api.github.com/repos/'+_settings.GHUSER+'/'+_settings.REPONAME+'/actions/workflows/sh-generator-windows.yml/dispatches'
 
     inputs_raw = {
+        "build_profile": _settings.RDGEN_BUILD_PROFILE,
         "server":server,
         "serverPort":serverPort,
         "key":key,
@@ -421,20 +420,16 @@ def generate_custom_client(params, full_url):
         "filename":filename
     }
 
-    temp_json_path = f"data_{uuid.uuid4()}.json"
     zip_filename = f"secrets_{myuuid}.zip"
-    zip_path = "temp_zips/%s" % (zip_filename)
+    zip_path = str(Path("temp_zips") / zip_filename)
     Path("temp_zips").mkdir(parents=True, exist_ok=True)
-
-    with open(temp_json_path, "w") as f:
-        json.dump(inputs_raw, f)
-
     with pyzipper.AESZipFile(zip_path, 'w', compression=pyzipper.ZIP_LZMA, encryption=pyzipper.WZ_AES) as zf:
         zf.setpassword(_settings.ZIP_PASSWORD.encode())
-        zf.write(temp_json_path, arcname="secrets.json")
+        zf.writestr("secrets.json", json.dumps(inputs_raw).encode('utf-8'))
 
-    if os.path.exists(temp_json_path):
-        os.remove(temp_json_path)
+    if not dispatch:
+        return {"success": True, "uuid": myuuid, "filename": filename,
+                "platform": platform, "zip_path": zip_path, "config": inputs_raw}
 
     zipJson = {}
     zipJson['url'] = full_url

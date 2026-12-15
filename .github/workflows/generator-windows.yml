@@ -3,6 +3,14 @@ run-name: Custom Windows Client Generator
 on:
   workflow_dispatch:
     inputs:
+      profile:
+        description: Client preset (technician artifacts stay encrypted)
+        required: true
+        default: public-support
+        type: choice
+        options:
+          - public-support
+          - technician
       signing_check_only:
         description: 'Verify Windows signing with a test DLL; skip all client builds'
         required: false
@@ -10,11 +18,6 @@ on:
         type: boolean
       version:
         description: 'version to build'
-        required: false
-        default: ''
-        type: string
-      zip_url:
-        description: 'url to zip of json'
         required: false
         default: ''
         type: string
@@ -44,6 +47,7 @@ env:
   NDK_VERSION: "r28c"
   #signing keys env variable checks
   UPLOAD_ARTIFACT: 'true'
+  BUILD_PROFILE: ${{ inputs.profile }}
 jobs:
   verify-signing:
     if: inputs.signing_check_only
@@ -53,10 +57,10 @@ jobs:
       id-token: write
   setup:
     if: ${{ !inputs.signing_check_only }}
-    uses: ./.github/workflows/fetch-private-build.yml
+    uses: ./.github/workflows/prepare-direct-build.yml
     with:
-      zip_url_json: ${{ inputs.zip_url }}
-
+      profile: ${{ inputs.profile }}
+      platform: windows
       source_version: ${{ inputs.version }}
       app_version: ${{ inputs.app_version }}
     secrets: inherit
@@ -77,6 +81,7 @@ jobs:
       configuration: Release
       platform: x64
       target_version: Windows10
+      profile: ${{ inputs.profile }}
     secrets: inherit
     strategy:
       fail-fast: false
@@ -108,6 +113,7 @@ jobs:
         with:
           zip_password: ${{ secrets.ZIP_PASSWORD }}
 
+          profile: ${{ inputs.profile }}
       - name: Export GitHub Actions cache environment variables
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9
         with:
@@ -416,6 +422,7 @@ jobs:
         with:
           prefix-key: ${{ matrix.job.os }}
 
+        if: inputs.profile == 'public-support'
       - name: Restore vcpkg installed cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
@@ -424,6 +431,7 @@ jobs:
           restore-keys: |
             vcpkg-windows-${{ env.VCPKG_COMMIT_ID }}-
 
+        if: inputs.profile == 'public-support'
       - name: Setup vcpkg
         uses: lukka/run-vcpkg@c44e6faf1a63061f4191a7cca2814d3873963165  # v11
         with:
@@ -653,24 +661,26 @@ jobs:
         with:
           name: topmostwindow-artifacts
           path: "./rustdesk"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: ./rdgen-tools/.github/actions/upload-client-artifact
         with:
           name: windows-unsigned-payload
-          path: rustdesk/*
-          if-no-files-found: error
+          path: rustdesk
           retention-days: 7
+          profile: ${{ inputs.profile }}
+          password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}
       - name: Archive patched packaging source
         shell: bash
         run: |
           python rdgen-tools/.github/scripts/archive_source.py
         env:
           SOURCE_SHA: ${{ needs.setup.outputs.source_sha }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: ./rdgen-tools/.github/actions/upload-client-artifact
         with:
           name: windows-packaging-source
           path: packaging-source.tar.gz
-          if-no-files-found: error
           retention-days: 7
+          profile: ${{ inputs.profile }}
+          password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}
   sign-payload:
     needs: build-for-windows-flutter
     uses: ./.github/workflows/sign-windows.yml
@@ -681,6 +691,8 @@ jobs:
       artifact: windows-unsigned-payload
       output-artifact: windows-signed-payload
       stage: payload
+      profile: ${{ inputs.profile }}
+    secrets: inherit
   package-windows:
     needs: sign-payload
     runs-on: windows-2022
@@ -698,19 +710,24 @@ jobs:
       - uses: ./rdgen-tools/.github/actions/load-public-config
         with:
           zip_password: ${{ secrets.ZIP_PASSWORD }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+          profile: ${{ inputs.profile }}
+      - uses: ./rdgen-tools/.github/actions/download-client-artifact
         with:
           name: windows-packaging-source
+          profile: ${{ inputs.profile }}
+          password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}
       - name: Restore patched source
         shell: python
         run: |
           import tarfile
           with tarfile.open("packaging-source.tar.gz") as archive:
               archive.extractall("source", filter="data")
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: ./rdgen-tools/.github/actions/download-client-artifact
         with:
           name: windows-signed-payload
           path: source/rustdesk
+          profile: ${{ inputs.profile }}
+          password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: '1.75'
@@ -723,12 +740,13 @@ jobs:
         working-directory: source
         env:
           APP_VERSION: ${{ inputs.app_version }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: ./rdgen-tools/.github/actions/upload-client-artifact
         with:
           name: windows-unsigned-installers
-          path: source/SignOutput/*
-          if-no-files-found: error
+          path: source/SignOutput
           retention-days: 7
+          profile: ${{ inputs.profile }}
+          password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}
   sign-installers:
     needs: package-windows
     uses: ./.github/workflows/sign-windows.yml
@@ -739,20 +757,7 @@ jobs:
       artifact: windows-unsigned-installers
       output-artifact: client-signed-windows
       stage: installers
-  deliver:
-    needs: sign-installers
-    uses: ./.github/workflows/private-delivery.yml
+      profile: ${{ inputs.profile }}
     secrets: inherit
-  publish-public-downloads:
-    needs:
-      - sign-installers
-      - setup
-    uses: ./.github/workflows/publish-downloads.yml
-    permissions:
-      contents: write
-    with:
-      platform: windows
-      filename: ${{ needs.setup.outputs.filename }}
-      source-pattern: windows-packaging-source
 permissions:
   contents: read
