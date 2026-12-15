@@ -1,0 +1,90 @@
+name: build RustDeskTempTopMostWindow
+
+on:
+  workflow_call:
+    inputs:
+      rustdesk-version:
+        description: 'RustDesk version, used to select a compatible privacy DLL'
+        type: string
+        default: ''
+      upload-artifact:
+        type: boolean
+        default: true
+      target:
+        description: 'Target'
+        required: true
+        type: string
+      configuration:
+        description: 'Configuration'
+        required: true
+        type: string
+      platform:
+        description: 'Platform'
+        required: true
+        type: string
+      target_version:
+        description: 'TargetVersion'
+        required: true
+        type: string
+env:
+  project_path: WindowInjection/WindowInjection.vcxproj
+
+jobs:
+  build-RustDeskTempTopMostWindow:
+    runs-on: ${{ inputs.target }}
+    strategy:
+      fail-fast: false
+    env:
+      build_output_dir: RustDeskTempTopMostWindow/WindowInjection/${{ inputs.platform }}/${{ inputs.configuration }}
+    steps:
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57  # v3
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: encrypted-secrets-zip
+
+      - name: Load Secrets
+        uses: ./.github/actions/load-public-config
+        with:
+          zip_password: ${{ secrets.ZIP_PASSWORD }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: branding-assets
+          path: ${{ runner.temp }}/rdgen-branding
+      - name: Download the source code
+        run: |
+          git clone https://github.com/rustdesk-org/RustDeskTempTopMostWindow RustDeskTempTopMostWindow
+          cd RustDeskTempTopMostWindow
+          git checkout ecd8d6a139eee76845ea66423fb739af450fda90
+          cd ..
+
+      - name: Build the project
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4
+        with:
+          timeout_minutes: 5
+          max_attempts: 3
+          retry_wait_seconds: 15
+          shell: pwsh
+          command: |
+            cd RustDeskTempTopMostWindow
+            git checkout ecd8d6a139eee76845ea66423fb739af450fda90
+            if ($LASTEXITCODE -ne 0) { throw "Failed to checkout privacy DLL source" }
+            if ($env:privacylink_url-ne "false") {
+              Copy-Item -LiteralPath "${{ runner.temp }}/rdgen-branding/privacy.png" -Destination privacy.png
+              python "$env:GITHUB_WORKSPACE/.github/patches/privacyScreen.py"
+              if ($LASTEXITCODE -ne 0) { throw "Failed to convert privacy image" }
+              rm ./WindowInjection/img.cpp
+              mv img.cpp ./WindowInjection/img.cpp
+            }
+            msbuild ${{ env.project_path }} -p:Configuration=${{ inputs.configuration }} -p:Platform=${{ inputs.platform }} /p:TargetVersion=${{ inputs.target_version }}
+
+      - name: Archive build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        if: ${{ inputs.upload-artifact }}
+        with:
+          name: topmostwindow-artifacts
+          path: |
+            ./${{ env.build_output_dir }}/WindowInjection.dll

@@ -1,16 +1,14 @@
-docker-compose.yml
-
-# Docs
-README.md
-setup.md
-LICENSE
-
-# Git stuff
 .git
-.github
-.gitignore
-
-# .gitignore
-*.pyc
 .venv
-db.sqlite3
+.env
+*.sqlite3*
+exe
+png
+temp_zips
+data
+__pycache__
+*.pyc
+.github
+docker-compose.yml
+.env.example
+data_*.json

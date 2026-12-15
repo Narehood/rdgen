@@ -40,6 +40,7 @@ def patch_releases():
     )
 
 
+@override_settings(RDGEN_BUILD_PROFILE='private')
 class ThemeColorValidationTests(SimpleTestCase):
     def setUp(self):
         cache.clear()
@@ -139,6 +140,7 @@ class ThemeColorValidationTests(SimpleTestCase):
         self.assertFalse(cleaned['allowDrmCapture'])
 
 
+@override_settings(RDGEN_BUILD_PROFILE='private')
 class VersionSourceTests(SimpleTestCase):
     """The version list is built from the official RustDesk releases."""
 
@@ -277,9 +279,12 @@ class GetFullUrlTests(SimpleTestCase):
         self.assertEqual(get_full_url(self.request), 'http://rdgen.example.com:8000')
 
 
-@override_settings(GENURL='https://rdgen.example.com', PROTOCOL='https')
+@override_settings(GENURL='https://rdgen.example.com', PROTOCOL='https',
+                   RDGEN_API_TOKEN='operator-test-token', ZIP_PASSWORD='archive-test-password',
+                   RUSTDESK_SERVER='support.example', RUSTDESK_PUBLIC_KEY='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
 class GeneratorViewTests(TestCase):
     def setUp(self):
+        self.client.defaults['HTTP_AUTHORIZATION'] = 'Bearer operator-test-token'
         cwd = os.getcwd()
         tmp = tempfile.TemporaryDirectory()
         os.chdir(tmp.name)
@@ -324,7 +329,7 @@ class GeneratorViewTests(TestCase):
         self.assertEqual(custom['override-settings']['allow-drm-capture'], 'Y')
         self.assertEqual(
             custom['default-settings']['verification-method'],
-            'use-both-passwords')
+            'use-temporary-password')
 
 
 class AdvancedKeysCatalogTests(SimpleTestCase):

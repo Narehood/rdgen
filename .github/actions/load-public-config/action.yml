@@ -1,0 +1,24 @@
+name: Load validated build configuration
+description: Reject unknown environment keys and unsafe public-client settings
+inputs:
+  zip_password:
+    required: true
+    description: Configuration archive password
+  zip_path:
+    default: secrets.zip
+    description: Configuration archive path
+runs:
+  using: composite
+  steps:
+    - name: Install archive reader
+      shell: bash
+      run: |
+        python -m pip install pyzipper==0.4.0
+    - name: Validate and export build fields
+      shell: bash
+      run: |
+        python "$GITHUB_ACTION_PATH/../../scripts/build_config.py"
+      env:
+        ZIP_PASSWORD: ${{ inputs.zip_password }}
+        ZIP_PATH: ${{ inputs.zip_path }}
+        PYTHONUTF8: '1'

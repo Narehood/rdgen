@@ -1,0 +1,191 @@
+import base64
+import importlib.util
+import json
+import os
+from pathlib import Path
+import tempfile
+from unittest import mock
+import uuid
+
+from django.conf import settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings
+import pyzipper
+
+from .api_views import validate_generate_params
+from .models import GithubRun
+from .forms import GenerateForm
+from .policy import enforce_public_support_policy
+from .versions import is_supported_version
+from .views import generate_custom_client
+
+
+@override_settings(RDGEN_USERNAME='michael', RDGEN_PASSWORD='browser-password',
+                   RDGEN_API_TOKEN='operator-token', RDGEN_RUNNER_TOKEN='runner-token')
+class AuthenticationTests(TestCase):
+    def test_unauthenticated_requests_cannot_operate_or_replace_downloads(self):
+        for path in ('/', '/generator', '/api/generate', '/get_zip', '/get_png',
+                     '/save_custom_client', '/updategh', '/cleanzip', '/download'):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.post(path).status_code, 401)
+
+    def test_runner_cannot_submit_builds(self):
+        for path in ('/generator', '/api/generate', '/download'):
+            response = self.client.post(path, HTTP_AUTHORIZATION='Bearer runner-token')
+            self.assertEqual(response.status_code, 403)
+
+    def test_runner_can_update_a_run_without_browser_csrf(self):
+        run_uuid = str(uuid.uuid4())
+        GithubRun.objects.create(uuid=run_uuid, status='in_progress')
+        client = Client(enforce_csrf_checks=True)
+        response = client.post('/updategh', {'uuid': run_uuid, 'status': 'success'},
+                               content_type='application/json', HTTP_AUTHORIZATION='Bearer runner-token')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(GithubRun.objects.get(uuid=run_uuid).status, 'success')
+
+    def test_basic_browser_authentication_still_requires_csrf(self):
+        client = Client(enforce_csrf_checks=True)
+        credential = base64.b64encode(b'michael:browser-password').decode()
+        response = client.post('/generator', HTTP_AUTHORIZATION='Basic ' + credential)
+        self.assertEqual(response.status_code, 403)
+
+    def test_authenticated_browser_can_submit_a_csrf_protected_form(self):
+        client = Client(enforce_csrf_checks=True)
+        credential = 'Basic ' + base64.b64encode(b'michael:browser-password').decode()
+        with mock.patch('rdgenerator.forms.version_choices', return_value=[('1.5.4', '1.5.4')]), mock.patch('rdgenerator.forms.latest_release_version', return_value='1.5.4'):
+            page = client.get('/generator', HTTP_AUTHORIZATION=credential)
+            self.assertEqual(page.status_code, 200)
+            token = client.cookies['csrftoken'].value
+            response = client.post('/generator', {'csrfmiddlewaretoken': token}, HTTP_AUTHORIZATION=credential)
+            # Incomplete form data returns validation errors, rather than
+            # failing authentication/CSRF or dispatching a workflow.
+            self.assertEqual(response.status_code, 200)
+
+    def test_disabled_credentials_do_not_authenticate(self):
+        with override_settings(RDGEN_API_TOKEN='', RDGEN_RUNNER_TOKEN=''):
+            self.assertEqual(self.client.get('/', HTTP_AUTHORIZATION='Bearer ').status_code, 401)
+
+    def test_health_check_discloses_no_configuration(self):
+        self.assertEqual(self.client.get('/healthz').json(), {'status': 'ok'})
+
+    @override_settings(ALLOWED_HOSTS=['localhost'])
+    def test_invalid_host_is_rejected_even_with_credentials(self):
+        self.assertEqual(self.client.get('/healthz', HTTP_HOST='attacker.example').status_code, 400)
+
+    def test_legacy_dispatch_bypass_is_unroutable(self):
+        for path in ('/startgh', '/creategh'):
+            self.assertEqual(self.client.post(path, HTTP_AUTHORIZATION='Bearer operator-token').status_code, 404)
+
+    def test_non_object_api_body_returns_validation_error(self):
+        response = self.client.post('/api/generate', '[]', content_type='application/json',
+                                    HTTP_AUTHORIZATION='Bearer operator-token')
+        self.assertEqual(response.status_code, 400)
+
+
+@override_settings(RDGEN_BUILD_PROFILE='public-support')
+class PublicSupportPolicyTests(SimpleTestCase):
+    def test_public_form_locks_security_choices_and_excludes_nightly(self):
+        with mock.patch('rdgenerator.forms.version_choices', return_value=[('master', 'nightly'), ('1.5.4', '1.5.4')]), mock.patch('rdgenerator.forms.latest_release_version', return_value='1.5.4'):
+            form = GenerateForm()
+        for name in ('direction', 'passApproveMode', 'permanentPassword', 'hidecm', 'enableDirectIP'):
+            self.assertTrue(form.fields[name].disabled)
+        self.assertEqual(form.fields['direction'].initial, 'incoming')
+        self.assertEqual(form.fields['passApproveMode'].initial, 'click')
+        self.assertNotIn('master', dict(form.fields['version'].choices))
+
+    def test_manual_options_cannot_reenable_password_or_outgoing_access(self):
+        config = {'conn-type': 'both', 'password': 'shared-secret', 'salt': 'shared-salt',
+                  'override-settings': {'approve-mode': 'password', 'direct-server': 'Y',
+                                        'allow-hide-cm': 'Y', 'default-connect-password': 'shared-secret'},
+                  'default-settings': {'password': 'shared-secret'}}
+        enforce_public_support_policy(config)
+        self.assertEqual(config['conn-type'], 'incoming')
+        self.assertNotIn('password', config)
+        self.assertNotIn('salt', config)
+        override = config['override-settings']
+        self.assertEqual(override['approve-mode'], 'click')
+        self.assertEqual(override['direct-server'], 'N')
+        self.assertEqual(override['allow-hide-cm'], 'N')
+        self.assertNotIn('default-connect-password', override)
+        self.assertNotIn('password', config['default-settings'])
+
+    def test_shell_metacharacters_cannot_enter_release_versions(self):
+        for value in ('1.5.4-$(whoami)', "1.5.4-';whoami", '1.5.4-beta\nBAD=1'):
+            self.assertFalse(is_supported_version(value))
+
+    def test_api_rejects_non_string_build_fields_and_script_injection(self):
+        for field, value in (('serverIP', []), ('appname', {}), ('urlLink', "https://example.com/';whoami"),
+                             ('app_version', '1.5.4";whoami'), ('key', 'key\nPATH=bad')):
+            with self.subTest(field=field):
+                _, errors = validate_generate_params({'exename': 'support', 'version': '1.5.4', field: value})
+                self.assertIn(field, errors)
+
+
+@override_settings(ZIP_PASSWORD='archive-password', RDGEN_BUILD_PROFILE='public-support',
+                   RUSTDESK_SERVER='support.example', RUSTDESK_PUBLIC_KEY='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
+class BuildConfigurationTests(TestCase):
+    def setUp(self):
+        location = Path(__file__).resolve().parents[1] / '.github/scripts/build_config.py'
+        spec = importlib.util.spec_from_file_location('rdgen_build_config', location)
+        self.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.module)
+        previous = os.getcwd()
+        temporary = tempfile.TemporaryDirectory()
+        os.chdir(temporary.name)
+        self.addCleanup(temporary.cleanup)
+        self.addCleanup(os.chdir, previous)
+
+    def generate_config(self):
+        github = mock.Mock(status_code=200)
+        github.json.return_value = {'workflow_run_id': 123, 'html_url': ''}
+        with mock.patch('rdgenerator.views.requests.post', return_value=github):
+            result = generate_custom_client({
+                'exename': 'support', 'version': '1.5.4', 'direction': 'both',
+                'permanentPassword': 'should-not-ship',
+                'overrideManual': 'conn-type=outgoing\napprove-mode=password\npassword=should-not-ship\ncustom-rendezvous-server=bad.example',
+            }, 'https://rdgen.example.internal')
+        self.assertTrue(result['success'], result)
+        archive_path = next(Path('temp_zips').glob('*.zip'))
+        with mock.patch.dict(os.environ, ZIP_PASSWORD=settings.ZIP_PASSWORD):
+            return result, self.module.read_config(archive_path)
+
+    def test_actual_generated_archive_satisfies_public_policy(self):
+        result, config = self.generate_config()
+        custom = json.loads(base64.b64decode(config['custom']))
+        self.assertNotIn('should-not-ship', json.dumps(custom))
+        self.assertEqual(custom['conn-type'], 'incoming')
+        self.assertEqual(custom['override-settings']['approve-mode'], 'click')
+        self.assertNotEqual(custom['override-settings']['custom-rendezvous-server'], 'bad.example')
+        self.assertTrue(Path('temp_zips', f"secrets_{result['uuid']}.zip").is_file())
+
+    def test_archive_cannot_inject_environment_names(self):
+        _, config = self.generate_config()
+        config['PATH'] = '/attacker'
+        with self.assertRaises(ValueError):
+            self.module.validate_config(config)
+
+    def test_archive_cannot_reenable_outgoing_connections(self):
+        _, config = self.generate_config()
+        custom = json.loads(base64.b64decode(config['custom']))
+        custom['conn-type'] = 'outgoing'
+        config['custom'] = base64.b64encode(json.dumps(custom).encode()).decode()
+        with self.assertRaises(ValueError):
+            self.module.validate_config(config)
+
+    def test_approved_server_cannot_be_replaced_in_transit(self):
+        _, config = self.generate_config()
+        with mock.patch.dict(os.environ, EXPECTED_RUSTDESK_SERVER='approved.example'):
+            with self.assertRaises(ValueError):
+                self.module.validate_config(config)
+
+
+class NativeSigningFailureTests(SimpleTestCase):
+    def test_apple_rejection_never_staples_or_delivers_a_failed_submission(self):
+        location = Path(__file__).resolve().parents[1] / '.github/scripts/sign_macos.py'
+        spec = importlib.util.spec_from_file_location('rdgen_sign_macos', location)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with mock.patch.dict(os.environ, APPLE_API_KEY_ID='test-id', APPLE_API_ISSUER='test-issuer'):
+            with mock.patch.object(module, 'run', return_value=mock.Mock(stdout='{"status":"Invalid","id":"test-submission"}')) as command:
+                with self.assertRaises(ValueError):
+                    module.notarize(Path('unsigned.dmg'), Path('test-key.p8'))
+                command.assert_called_once()

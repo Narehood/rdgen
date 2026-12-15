@@ -4,13 +4,11 @@ import os
 # Host and port for Gunicorn to listen on
 bind = "0.0.0.0:8000"
 
-# Number of worker processes for concurrency. Increased from 5 to 8 so
-# multiple concurrent GitHub Action runners do not exhaust all workers.
-workers = 8
+# Worker count for the private operator interface and streaming transfers.
+workers = int(os.environ.get('WEB_CONCURRENCY', '2'))
 
-# Threads per worker. Increased from 6 to 8 for higher concurrent request
-# handling (total concurrent capacity = workers * threads = 64).
-threads = 8
+# Threads per worker.
+threads = 4
 
 # Kill workers that are silent for more than this many seconds (default 30).
 # Prevents a single hung runner request (e.g. slow GitHub API call or file

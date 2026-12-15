@@ -1,0 +1,78 @@
+name: Fetch validated private build inputs
+on:
+  workflow_call:
+    inputs:
+      zip_url_json:
+        required: true
+        type: string
+      source_version:
+        required: true
+        type: string
+      app_version:
+        required: false
+        type: string
+    secrets:
+      GENURL:
+        required: true
+      ZIP_PASSWORD:
+        required: true
+      RDGEN_RUNNER_TOKEN:
+        required: true
+      NETBIRD_SETUP_KEY:
+        required: true
+      NETBIRD_MANAGEMENT_URL:
+        required: false
+    outputs:
+      source_sha:
+        value: ${{ jobs.download-zip.outputs.source_sha }}
+      filename:
+        value: ${{ jobs.download-zip.outputs.filename }}
+permissions:
+  contents: read
+jobs:
+  download-zip:
+    if: github.repository == 'Narehood/rdgen' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    outputs:
+      source_sha: ${{ steps.fetch.outputs.source_sha }}
+      filename: ${{ steps.fetch.outputs.filename }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/private-network
+        with:
+          setup-key: ${{ secrets.NETBIRD_SETUP_KEY }}
+          management-url: ${{ secrets.NETBIRD_MANAGEMENT_URL || 'https://api.netbird.io:443' }}
+      - name: Fetch configuration and branding
+        shell: bash
+        run: |
+          python3 -m pip install -r requirements.txt
+          python3 .github/scripts/private_transfer.py fetch
+        id: fetch
+        env:
+          GENURL: ${{ secrets.GENURL }}
+          ZIP_PASSWORD: ${{ secrets.ZIP_PASSWORD }}
+          RDGEN_RUNNER_TOKEN: ${{ secrets.RDGEN_RUNNER_TOKEN }}
+          ZIP_URL_JSON: ${{ inputs.zip_url_json }}
+          SOURCE_VERSION: ${{ inputs.source_version }}
+          APP_VERSION: ${{ inputs.app_version }}
+          EXPECTED_RUSTDESK_SERVER: ${{ vars.RUSTDESK_SERVER }}
+          EXPECTED_RUSTDESK_KEY: ${{ vars.RUSTDESK_PUBLIC_KEY }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: encrypted-secrets-zip
+          path: secrets.zip
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: branding-assets
+          path: branding/*
+          if-no-files-found: error
+          retention-days: 1
+      - name: Disconnect transfer peer
+        shell: bash
+        run: |
+          sudo netbird down || true
+        if: always()

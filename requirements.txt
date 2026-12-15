@@ -1,5 +1,5 @@
-django
-requests
-pillow
-gunicorn
-pyzipper
+Django==5.2.20
+requests==2.34.2
+pillow==13.0.0
+gunicorn==27.0.1
+pyzipper==0.4.0

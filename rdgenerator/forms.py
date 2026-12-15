@@ -2,6 +2,7 @@ import logging
 import re
 
 from django import forms
+from django.conf import settings as django_settings
 from PIL import Image
 
 from .versions import is_supported_version, latest_release_version, version_choices
@@ -38,6 +39,20 @@ class GenerateForm(forms.Form):
         version_field = self.fields['version']
         version_field.choices = version_choices()
         version_field.initial = latest_release_version()
+        if django_settings.RDGEN_BUILD_PROFILE == 'public-support':
+            self.fields['serverIP'].initial = django_settings.RUSTDESK_SERVER
+            self.fields['key'].initial = django_settings.RUSTDESK_PUBLIC_KEY
+            version_field.choices = [(value, label) for value, label in version_field.choices if value != 'master']
+            self.fields['platform'].choices = [
+                (value, label) for value, label in self.fields['platform'].choices
+                if value in django_settings.RDGEN_ALLOWED_PLATFORMS
+            ]
+            for name, value in (('direction', 'incoming'), ('passApproveMode', 'click'),
+                                ('verificationMethod', 'use-temporary-password'),
+                                ('permanentPassword', ''), ('hidecm', False),
+                                ('enableDirectIP', False), ('enableRemoteModi', False)):
+                self.fields[name].initial = value
+                self.fields[name].disabled = True
 
     sh_secret_field = forms.CharField(required=False)
     #Platform

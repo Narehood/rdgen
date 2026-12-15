@@ -1,0 +1,78 @@
+name: Sign Windows artifacts
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        type: string
+        required: true
+      output-artifact:
+        type: string
+        required: true
+      stage:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  sign:
+    if: github.repository == 'Narehood/rdgen' && github.ref == 'refs/heads/master'
+    runs-on: windows-2022
+    environment: windows-signing
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ inputs.artifact }}
+          path: payload
+      - name: Validate signing request
+        shell: pwsh
+        env:
+          SIGNING_ENABLED: ${{ vars.WINDOWS_SIGNING_ENABLED }}
+          SIGN_STAGE: ${{ inputs.stage }}
+        run: |
+          if ($env:SIGNING_ENABLED -ne 'true') { throw 'Windows signing is not configured.' }
+          if ($env:SIGN_STAGE -notin @('payload', 'installers')) { throw 'Invalid signing stage.' }
+          $files = @(Get-ChildItem payload -File -Recurse | Where-Object Extension -in '.exe','.dll','.msi')
+          if (!$files.Count) { throw 'No files to sign.' }
+          if (Get-ChildItem payload -Recurse | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) { throw 'Links are not allowed in signing artifacts.' }
+          if ($env:SIGN_STAGE -eq 'payload' -and !(Test-Path payload/rustdesk.exe)) { throw 'Missing application executable.' }
+          if ($env:SIGN_STAGE -eq 'installers' -and (!(Get-ChildItem payload/*.exe) -or !(Get-ChildItem payload/*.msi))) { throw 'Both EXE and MSI are required.' }
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.WINDOWS_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\payload
+          files-folder-filter: exe,dll,msi
+          files-folder-recurse: true
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Verify publisher and timestamps
+        shell: pwsh
+        env:
+          SIGN_STAGE: ${{ inputs.stage }}
+        run: |
+          ./.github/scripts/verify-windows.ps1 -Directory payload
+          if ($env:SIGN_STAGE -eq 'installers') {
+            foreach ($file in Get-ChildItem payload -File) {
+              $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              [IO.File]::WriteAllText($file.FullName + '.sha256', "$hash  $($file.Name)`n", [Text.UTF8Encoding]::new($false))
+            }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ inputs.output-artifact }}
+          path: payload/*
+          if-no-files-found: error
+          retention-days: 7

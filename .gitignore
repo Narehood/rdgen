@@ -2,6 +2,13 @@
 db.sqlite3
 gunicorn.conf
 .venv
+.env
+exe/
+png/
+temp_zips/
+data/
+data_*.json
+*.sqlite3*
 *.zip
 *.png
 *.zip

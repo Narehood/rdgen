@@ -1,18 +1,14 @@
-FROM python:3.13-alpine
+FROM python:3.13-slim
 
-RUN adduser -D user
-USER user
-
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/opt/rdgen RDGEN_DATA_DIR=/data
 WORKDIR /opt/rdgen
-
-COPY . .
+COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt \
- && python manage.py migrate
-
-ENV PYTHONUNBUFFERED=1
-
+ && useradd --uid 10001 --create-home rdgen \
+ && mkdir /data && chown rdgen:rdgen /data
+COPY . .
+USER rdgen
+WORKDIR /data
 EXPOSE 8000
-
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD wget --spider 0.0.0.0:8000
-
-CMD ["/home/user/.local/bin/gunicorn", "-c", "gunicorn.conf.py", "rdgen.wsgi:application"]
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"
+CMD ["sh", "-c", "python /opt/rdgen/manage.py migrate --noinput && exec gunicorn -c /opt/rdgen/gunicorn.conf.py rdgen.wsgi:application"]

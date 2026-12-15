@@ -1,7 +1,7 @@
 import io
 import logging
 from pathlib import Path
-from django.http import HttpResponse, JsonResponse, HttpResponseForbidden
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse, HttpResponseForbidden
 from django.shortcuts import render, get_object_or_404
 from django.core.files.base import ContentFile
 import os
@@ -18,6 +18,8 @@ from .forms import GenerateForm, HEX_COLOR_RE
 from .advanced_keys import ADVANCED_KEYS
 from .models import GithubRun
 from .versions import latest_release_version
+from .policy import enforce_public_support_policy, validate_build_input
+from django.views.decorators.http import require_POST
 from PIL import Image
 from urllib.parse import quote
 
@@ -29,11 +31,22 @@ _UUID_RE = re.compile(r'^[0-9a-fA-F-]{36}$')
 _NAME_RE = re.compile(r'^[\w.-]+$')
 
 def _safe_parts(uuid_val, filename):
-    if not uuid_val or not _UUID_RE.match(uuid_val):
+    if not isinstance(uuid_val, str) or not _UUID_RE.fullmatch(uuid_val):
         return False
-    if filename is not None and (not _NAME_RE.match(filename) or filename.startswith('.')):
+    try:
+        uuid.UUID(uuid_val)
+    except ValueError:
+        return False
+    if filename is not None and (not isinstance(filename, str) or not _NAME_RE.fullmatch(filename) or filename.startswith('.')):
         return False
     return True
+
+
+def _file_response(path, filename, content_type):
+    try:
+        return FileResponse(open(path, 'rb'), as_attachment=True, filename=filename, content_type=content_type)
+    except FileNotFoundError:
+        raise Http404('File not found')
 
 
 def _norm_hex_color(value):
@@ -72,8 +85,14 @@ def generate_custom_client(params, full_url):
         dict with 'success' key. On success: also includes 'uuid', 'filename', 'platform', 'log_url'.
         On failure: includes 'error' and optionally 'status_code'.
     """
+    errors = validate_build_input(params)
+    if errors:
+        return {'success': False, 'error': '; '.join(f'{k}: {v}' for k, v in errors.items()), 'status_code': 400}
+    if not _settings.ZIP_PASSWORD:
+        return {'success': False, 'error': 'ZIP_PASSWORD must be configured.', 'status_code': 503}
     user_secret = params.get('sh_secret_field', '')
-    selfhosted = (_settings.SH_SECRET == user_secret)
+    selfhosted = (_settings.RDGEN_BUILD_PROFILE == 'private' and bool(_settings.SH_SECRET)
+                  and secrets.compare_digest(_settings.SH_SECRET, user_secret))
     platform = params.get('platform', 'windows')
     version = params.get('version') or latest_release_version()
     app_version = params.get('app_version', '')
@@ -90,9 +109,11 @@ def generate_custom_client(params, full_url):
     # the self-hosted update URL instead.
     if update_public_key:
         removeNewVersionNotif = False
-    server = params.get('serverIP', '')
+    server = params.get('serverIP', '') or _settings.RUSTDESK_SERVER
     serverPort = params.get('serverPort', '')
-    key = params.get('key', '')
+    key = params.get('key', '') or _settings.RUSTDESK_PUBLIC_KEY
+    if _settings.RDGEN_BUILD_PROFILE == 'public-support' and (not server or not key):
+        return {'success': False, 'error': 'A self-hosted RustDesk server and its public key are required.', 'status_code': 400}
     apiServer = params.get('apiServer', '')
     urlLink = params.get('urlLink', '')
     downloadLink = params.get('downloadLink', '')
@@ -326,6 +347,11 @@ def generate_custom_client(params, full_url):
 
     if overrideManual:
         apply_manual_settings(overrideManual, decodedCustom['override-settings'])
+
+    enforce_public_support_policy(decodedCustom)
+    if _settings.RDGEN_BUILD_PROFILE == 'public-support':
+        override['custom-rendezvous-server'] = f'{server}:{serverPort}'
+        override['api-server'] = apiServer
     
     decodedCustomJson = json.dumps(decodedCustom)
 
@@ -386,7 +412,7 @@ def generate_custom_client(params, full_url):
     }
 
     temp_json_path = f"data_{uuid.uuid4()}.json"
-    zip_filename = f"secrets_{uuid.uuid4()}.zip"
+    zip_filename = f"secrets_{myuuid}.zip"
     zip_path = "temp_zips/%s" % (zip_filename)
     Path("temp_zips").mkdir(parents=True, exist_ok=True)
 
@@ -426,9 +452,9 @@ def generate_custom_client(params, full_url):
         status="Starting generator...please wait"
     )
     try:
-        response = requests.post(url, json=data, headers=headers)
+        response = requests.post(url, json=data, headers=headers, timeout=30)
         if response.status_code == 204 or response.status_code == 200:
-            github_data = response.json()
+            github_data = response.json() if response.status_code != 204 else {}
             logger.info("%s", github_data)
             new_github_run.github_run_id = github_data.get('workflow_run_id')
             new_github_run.status = "in_progress"
@@ -481,7 +507,7 @@ def _get_run_status(uuid_val):
         api_url = f"https://api.github.com/repos/{_settings.GHUSER}/{_settings.REPONAME}/actions/runs/{gh_run.github_run_id}"
         
         try:
-            gh_response = requests.get(api_url, headers=headers)
+            gh_response = requests.get(api_url, headers=headers, timeout=15)
             if gh_response.status_code == 200:
                 gh_data = gh_response.json()
                 
@@ -522,6 +548,7 @@ def generator_view(request):
     return render(request, 'generator.html', {
         'form': form,
         'advanced_keys': ADVANCED_KEYS,
+        'build_profile': _settings.RDGEN_BUILD_PROFILE,
     })
 
 
@@ -563,6 +590,8 @@ def check_for_file(request):
     filename = request.GET.get('filename')
     uuid = request.GET.get('uuid')
     platform = request.GET.get('platform')
+    if not filename or not _safe_parts(uuid, filename):
+        return HttpResponseForbidden('Invalid filename')
 
     result = _get_run_status(uuid)
     if not result['found']:
@@ -611,32 +640,20 @@ def check_for_file(request):
         })
 
 def download(request):
-    filename = request.GET['filename']
-    uuid = request.GET['uuid']
-    if not _safe_parts(uuid, filename):
+    filename = request.GET.get('filename')
+    uuid = request.GET.get('uuid')
+    if not filename or not _safe_parts(uuid, filename):
         return HttpResponseForbidden("Invalid filename")
     file_path = os.path.join('exe', uuid, filename)
-    with open(file_path, 'rb') as file:
-        content = file.read()
-    response = HttpResponse(content, headers={
-        'Content-Type': 'application/vnd.microsoft.portable-executable',
-        'Content-Disposition': f'attachment; filename="{filename}"'
-    })
-    return response
+    return _file_response(file_path, filename, 'application/octet-stream')
 
 def get_png(request):
-    filename = request.GET['filename']
-    uuid = request.GET['uuid']
-    if not _safe_parts(uuid, filename):
+    filename = request.GET.get('filename')
+    uuid = request.GET.get('uuid')
+    if not filename or not _safe_parts(uuid, filename):
         return HttpResponseForbidden("Invalid filename")
     file_path = os.path.join('png',uuid,filename)
-    with open(file_path, 'rb') as file:
-        response = HttpResponse(file, headers={
-            'Content-Type': 'application/vnd.microsoft.portable-executable',
-            'Content-Disposition': f'attachment; filename="{filename}"'
-        })
-
-    return response
+    return _file_response(file_path, filename, 'image/png')
 
 def create_github_run(myuuid):
     new_github_run = GithubRun(
@@ -645,10 +662,19 @@ def create_github_run(myuuid):
     )
     new_github_run.save()
 
+@require_POST
 def update_github_run(request):
-    data = json.loads(request.body)
+    try:
+        data = json.loads(request.body)
+    except (ValueError, UnicodeError):
+        return HttpResponse('Invalid JSON', status=400)
+    if not isinstance(data, dict):
+        return HttpResponse('Expected a JSON object', status=400)
     myuuid = data.get('uuid')
     mystatus = data.get('status')
+    if not _safe_parts(myuuid, None) or mystatus not in ('success', 'failure', 'cancelled', 'timed_out', 'in_progress', 'queued'):
+        return HttpResponse('Invalid run status', status=400)
+    get_object_or_404(GithubRun, uuid=myuuid)
     GithubRun.objects.filter(Q(uuid=myuuid)).update(status=mystatus)
     return HttpResponse('')
 
@@ -748,11 +774,15 @@ def save_png(file, uuid, domain, name):
     #return "%s/%s" % (domain, file_save_path)
     return domain, uuid, name
 
+@require_POST
 def save_custom_client(request):
-    file = request.FILES['file']
+    file = request.FILES.get('file')
+    if file is None:
+        return HttpResponse('Missing file', status=400)
     myuuid = request.POST.get('uuid')
     if not _safe_parts(myuuid, file.name):
         return HttpResponseForbidden("Invalid filename")
+    get_object_or_404(GithubRun, uuid=myuuid)
     file_save_path = "exe/%s/%s" % (myuuid, file.name)
     Path("exe/%s" % myuuid).mkdir(parents=True, exist_ok=True)
     with open(file_save_path, "wb+") as f:
@@ -761,20 +791,26 @@ def save_custom_client(request):
 
     return HttpResponse("File saved successfully!")
 
+@require_POST
 def cleanup_secrets(request):
     # Pass the UUID as a query param or in JSON body
-    data = json.loads(request.body)
+    try:
+        data = json.loads(request.body)
+    except (ValueError, UnicodeError):
+        return HttpResponse('Invalid JSON', status=400)
+    if not isinstance(data, dict):
+        return HttpResponse('Expected a JSON object', status=400)
     my_uuid = data.get('uuid')
     
-    if not my_uuid:
+    if not _safe_parts(my_uuid, None):
         return HttpResponse("Missing UUID", status=400)
 
     # 1. Find the files in your temp directory matching the UUID
     temp_dir = os.path.join('temp_zips')
     
     # We look for any file starting with 'secrets_' and containing the uuid
-    for filename in os.listdir(temp_dir):
-        if my_uuid in filename and filename.endswith('.zip'):
+    for filename in os.listdir(temp_dir) if os.path.isdir(temp_dir) else []:
+        if filename == f'secrets_{my_uuid}.zip':
             file_path = os.path.join(temp_dir, filename)
             try:
                 os.remove(file_path)
@@ -785,17 +821,13 @@ def cleanup_secrets(request):
     return HttpResponse("Cleanup successful", status=200)
 
 def get_zip(request):
-    filename = request.GET['filename']
+    filename = request.GET.get('filename', '')
+    if not re.fullmatch(r'secrets_[0-9a-f-]{36}\.zip', filename):
+        return HttpResponseForbidden('Invalid filename')
     base_dir = os.path.abspath('temp_zips')
     file_path = os.path.abspath(os.path.join(base_dir, filename))
     if not file_path.startswith(base_dir + os.sep):
         return HttpResponseForbidden("Invalid filename")
-    with open(file_path, 'rb') as file:
-        response = HttpResponse(file, headers={
-            'Content-Type': 'application/vnd.microsoft.portable-executable',
-            'Content-Disposition': f'attachment; filename="{filename}"'
-        })
-
-    return response
+    return _file_response(file_path, filename, 'application/zip')
 
 
