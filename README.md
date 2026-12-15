@@ -1,4 +1,4 @@
-# Qutzl Support ? modified RDGen fork
+# Qutzl Support (modified RDGen fork)
 
 This is a Qutzl-specific fork of [RDGen](https://github.com/bryangerlach/rdgen),
 maintained for Qutzl Support. Its presets, branding, and signing workflows are
@@ -8,16 +8,6 @@ settings and signing credentials; cloning or forking the repository does not
 provide those credentials.
 
 This repository does not provide a public generator service.
-
-## Client variants
-
-- **CLIENT:** public support client, incoming connections only. Every session
-  requires the person at the client to click Accept. Password access is disabled.
-- **Technician:** maintainer-only client. Its build artifacts remain encrypted
-  during transfer and are kept out of public downloads.
-- Both variants use the current blue Qutzl logo for the application icon and
-  in-app branding. Built-in automatic updates are disabled; releases are
-  distributed as newly signed downloads.
 
 ## Builds and distribution
 
