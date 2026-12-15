@@ -821,6 +821,7 @@ jobs:
       == 'success'))
   sign-installers:
     needs: package-windows
+    if: always() && !cancelled() && needs.package-windows.result == 'success'
     uses: ./.github/workflows/sign-windows.yml
     permissions:
       contents: read
