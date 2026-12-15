@@ -112,8 +112,8 @@ DMG. Signature, notarization, stapling or Gatekeeper failures block delivery.
 
 ## Run a build
 
-In GitHub Actions, select the Windows or macOS generator, choose **Run workflow**
-on `master`, select `public-support` or `technician`, and enter an explicit
+In GitHub Actions, select the Windows, macOS or Linux generator, choose **Run workflow**
+on `master`, select `public-support` or `technician` (Linux is CLIENT-only), and enter an explicit
 RustDesk release version. An optional application version changes the embedded
 version without selecting a different upstream release. Windows
 `signing_check_only` must be false for an actual client build.
@@ -141,7 +141,9 @@ artifacts may be downloaded without that encryption password.
 ## Distribution policy
 
 Save CLIENT and technician downloads in separate local folders. Publish only
-signed CLIENT downloads, their checksums and corresponding patched source.
+verified CLIENT downloads, their checksums and corresponding patched source.
+Windows and macOS require the native signing checks above. Linux package signing
+is not configured; Linux releases include checksums and verified source provenance.
 Technician files must never be included in public releases or public storage.
 Built-in automatic updates are disabled; distribute a new signed download for
 subsequent releases.
