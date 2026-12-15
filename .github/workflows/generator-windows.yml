@@ -3,14 +3,19 @@ run-name: Custom Windows Client Generator
 on:
   workflow_dispatch:
     inputs:
+      signing_check_only:
+        description: 'Verify Windows signing with a test DLL; skip all client builds'
+        required: false
+        default: false
+        type: boolean
       version:
-        description: 'version to buld'
-        required: true
+        description: 'version to build'
+        required: false
         default: ''
         type: string
       zip_url:
         description: 'url to zip of json'
-        required: true
+        required: false
         default: ''
         type: string
       app_version:
@@ -40,7 +45,14 @@ env:
   #signing keys env variable checks
   UPLOAD_ARTIFACT: 'true'
 jobs:
+  verify-signing:
+    if: inputs.signing_check_only
+    uses: ./.github/workflows/verify-windows-signing.yml
+    permissions:
+      contents: read
+      id-token: write
   setup:
+    if: ${{ !inputs.signing_check_only }}
     uses: ./.github/workflows/fetch-private-build.yml
     with:
       zip_url_json: ${{ inputs.zip_url }}

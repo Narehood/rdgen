@@ -1,0 +1,48 @@
+name: Verify Windows signing configuration
+on:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'Narehood/rdgen'
+    runs-on: windows-2022
+    environment: windows-signing
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Prepare signing probe
+        shell: pwsh
+        env:
+          SIGNING_ENABLED: ${{ vars.WINDOWS_SIGNING_ENABLED }}
+        run: |
+          if ($env:SIGNING_ENABLED -ne 'true') { throw 'Configure the RDGen identity and enable Windows signing first.' }
+          $directory = Join-Path $env:RUNNER_TEMP 'rdgen-signing-verification'
+          New-Item -ItemType Directory -Force -Path $directory | Out-Null
+          Add-Type -TypeDefinition 'public static class RDGenSigningProbe { public const string Publisher = "Qutzl LLC"; }' -OutputAssembly (Join-Path $directory 'SigningProbe.dll')
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.WINDOWS_SIGNING_PROFILE }}
+          files-folder: ${{ runner.temp }}\rdgen-signing-verification
+          files-folder-filter: dll
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Verify trusted publisher and timestamp
+        shell: pwsh
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP 'rdgen-signing-verification/SigningProbe.dll'
+          $signature = Get-AuthenticodeSignature -LiteralPath $path
+          if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate) { throw 'The timestamped signature is not valid.' }
+          $publisher = $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+          if ($publisher -ne 'Qutzl LLC') { throw "Unexpected publisher: $publisher" }
+          Write-Host "Windows signing verified. Publisher: $publisher. Status: $($signature.Status). Timestamp present."

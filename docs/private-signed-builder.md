@@ -124,18 +124,19 @@ from the `master` branch. Azure federation must trust that environment:
 ```text
 Issuer: https://token.actions.githubusercontent.com
 Audience: api://AzureADTokenExchange
-Subject: repo:Narehood/rdgen:environment:windows-signing
+Subject: repo:Narehood@9357321/rdgen@1295678264:environment:windows-signing
 ```
 
-That subject matches this repository's current default OIDC format. If immutable
-subjects are enabled later, read the repository OIDC settings and use the new
-ID-qualified subject instead; do not copy a subject from another repository.
-The workflow also checks the repository and branch before signing.
+Immutable subjects are enabled for this repository. This subject includes its
+owner and repository IDs; do not copy a subject from another repository.
+The client signing workflow also checks the repository and branch before signing.
 
 The identity, federation, and profile-scoped role assignment can be created by
 running `.github/scripts/configure-azure-signing.sh` in an authenticated Azure
 Cloud Shell using Bash. It checks for the existing signing profile before
-creating anything and prints the public client ID needed below.
+creating anything and prints the public client ID needed below. It selects the
+existing signing subscription and verifies its tenant. No signing key or client
+secret is exported.
 
 Configure variables on `windows-signing`:
 
@@ -148,6 +149,12 @@ Configure variables on `windows-signing`:
 | `WINDOWS_SIGNING_ACCOUNT` | `qutzlsigning` |
 | `WINDOWS_SIGNING_PROFILE` | `qutzl-public` |
 | `WINDOWS_SIGNING_ENABLED` | `true`, after federation and role assignment |
+
+Before building a client, dispatch `generator-windows.yml` with
+`signing_check_only=true` (leave version and ZIP URL empty), or run
+`verify-windows-signing.yml` once it is on the default branch. The check signs a small test DLL and checks Windows trust, the timestamp, and the `Qutzl LLC` publisher. It does
+not compile or distribute RustDesk. Keep `WINDOWS_SIGNING_ENABLED=false` until the
+identity, federation, and role assignment are configured.
 
 There is no unsigned fallback. Separate Windows signing jobs sign and verify
 the inner application EXE/DLL files, then packaging consumes those signed
