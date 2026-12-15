@@ -91,7 +91,7 @@ function Assert-Installed {
     }
     $taskVersion = Read-ClientValue '--version'
     if ($taskVersion -notmatch '^\d+\.\d+\.\d+') { throw 'Installed executable did not report its version.' }
-    & "$PSScriptRoot/verify-windows.ps1" -Directory $taskInstallRoot
+    & "$PSScriptRoot/verify-windows.ps1" -Directory $taskInstallRoot -AllowInstalledSystemBroker
     if ((Get-Item -LiteralPath $taskInstalledExe).VersionInfo.FileDescription -ne 'Qutzl Support') {
         throw 'The installed executable lost its friendly Windows display name.'
     }

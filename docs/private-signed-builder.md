@@ -89,6 +89,9 @@ After final signing, separate Windows runners install the EXE and MSI, verify
 the installed files and service, repeat installation or repair, then uninstall.
 The EXE check also verifies that unrelated legacy RustDesk files and registration
 remain intact. Signing credentials are absent from those acceptance jobs.
+Installed-file checks also verify RustDesk's copied Windows RuntimeBroker
+against the trusted system binary by signature and SHA-256. Release artifacts
+continue to require the Qutzl publisher and a signing timestamp for every binary.
 
 ## macOS signing and notarization
 
