@@ -320,8 +320,76 @@ class DeliveryPolicyTests(SimpleTestCase):
         (self.root / 'manifest.json').write_text('{"profile":"technician"}', encoding='utf-8')
         with mock.patch.object(self.publisher, 'verify_run') as network:
             with self.assertRaisesRegex(ValueError, 'Technician'):
-                self.publisher.publication_plan(self.root, {})
+                self.publisher.publish(self.root, {}, upload=True, site_aliases=True)
         network.assert_not_called()
+
+    def publication_fixture(self, platform):
+        prefix = f'qutzlsupport-client-1.5.4-{platform}-r123-'
+        for suffix in self.publisher.SITE_ALIASES[platform]:
+            path = self.root / (prefix + suffix)
+            if suffix.endswith('.tar.gz'):
+                self.source_archive(path, 'public-support')
+            else:
+                path.write_bytes(b'approved-client-bytes-' + suffix.encode())
+                path.with_name(path.name + '.sha256').write_text(
+                    f'{self.collector.digest(path)}  {path.name}\n', encoding='utf-8')
+        manifest = {'profile': 'public-support', 'platform': platform, 'version': '1.5.4',
+                    'run_id': 123, 'rdgen_commit': 'a' * 40,
+                    'files': [{'name': p.name, 'sha256': self.collector.digest(p), 'size': p.stat().st_size}
+                              for p in self.root.iterdir()]}
+        (self.root / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
+
+    def test_linux_publication_accepts_every_delivered_package_format(self):
+        self.publication_fixture('linux')
+        with mock.patch.object(self.publisher, 'verify_run', return_value=({'head_sha': 'a' * 40}, '1.5.4')):
+            plan = self.publisher.publication_plan(self.root, {'public_base_url': 'https://downloads.example.com'})
+        self.assertTrue({'.deb', '.rpm', '.AppImage'} <= {path.suffix for path, _ in plan})
+
+    def test_alias_checksums_name_public_downloads_and_preserve_approved_binary_bytes(self):
+        self.publication_fixture('windows')
+        with mock.patch.object(self.publisher, 'verify_run', return_value=({'head_sha': 'a' * 40}, '1.5.4')):
+            plan = self.publisher.publication_plan(self.root, {'public_base_url': 'https://downloads.example.com'})
+        with tempfile.TemporaryDirectory() as staging:
+            aliases = dict((key, path) for path, key in self.publisher.site_alias_plan(self.root, plan, staging))
+            original = self.root / 'qutzlsupport-client-1.5.4-windows-r123-qutzlsupport-win64.exe'
+            self.assertEqual(aliases['qutzlsupport-win64.exe'], original)
+            self.assertEqual(aliases['qutzlsupport-win64.exe.sha256'].read_text().strip(),
+                             self.collector.digest(original) + '  qutzlsupport-win64.exe')
+            self.assertTrue(aliases['qutzlsupport-source-windows.tar.gz'].is_file())
+        self.collector.verify_checksums(self.root)
+
+    def test_missing_site_package_blocks_all_uploads(self):
+        self.publication_fixture('windows')
+        manifest_path = self.root / 'manifest.json'
+        manifest = json.loads(manifest_path.read_text())
+        for item in list(manifest['files']):
+            if item['name'].endswith(('.msi', '.msi.sha256')):
+                (self.root / item['name']).unlink()
+                manifest['files'].remove(item)
+        manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+        with mock.patch.object(self.publisher, 'verify_run', return_value=({'head_sha': 'a' * 40}, '1.5.4')):
+            with mock.patch.object(self.publisher, 'upload_object') as upload:
+                with self.assertRaisesRegex(ValueError, 'Missing CLIENT package'):
+                    self.publisher.publish(self.root, {'public_base_url': 'https://downloads.example.com'},
+                                           upload=True, site_aliases=True)
+        upload.assert_not_called()
+
+    def test_publication_checks_uncompressed_length_etag_and_mutable_alias_cache(self):
+        import hashlib
+        binary = self.root / 'client.exe'
+        binary.write_bytes(b'approved-client-binary')
+        config = {'wrangler_cli': 'wrangler.js', 'bucket': 'support', 'account_id': 'account',
+                  'public_base_url': 'https://downloads.example.com'}
+        response = mock.Mock(status_code=200, headers={'Content-Length': str(binary.stat().st_size),
+                                                     'ETag': '"' + hashlib.md5(binary.read_bytes()).hexdigest() + '"'})
+        with mock.patch.object(self.publisher.subprocess, 'run') as command:
+            with mock.patch.object(self.publisher.requests, 'head', return_value=response) as head:
+                self.publisher.upload_object(binary, 'client.exe', config, stable=True)
+                self.assertIn('public, max-age=0, must-revalidate', command.call_args.args[0])
+                self.assertEqual(head.call_args.kwargs['headers']['Accept-Encoding'], 'identity')
+                response.headers['ETag'] = '"different-content"'
+                with self.assertRaisesRegex(ValueError, 'uploaded bytes'):
+                    self.publisher.upload_object(binary, 'client.exe', config)
 
     def test_preview_collection_requires_the_reviewed_windows_technician_commit(self):
         run = {'conclusion': 'success', 'head_branch': 'security/private-signed-builder',

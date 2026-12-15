@@ -158,11 +158,46 @@ reviewed commit. Public publication always requires a successful CLIENT run from
 `master`.
 
 `scripts/publish_client.py DOWNLOAD_FOLDER` validates a collected CLIENT folder
-and previews publication. Add `--upload` to publish. Its destination configuration
-stays in the maintainer's local credential store, outside this repository;
-credentials are supplied through the environment. It rejects technician
-manifests before contacting storage and publishes versioned files with source
-and checksums. Existing download objects and links are preserved.
+and previews publication. Add `--site-aliases` to include the fixed filenames
+expected by the download page, then `--upload` to publish the validated plan.
+Its destination configuration stays in the maintainer's local credential store,
+outside this repository. Wrangler uses its existing OAuth login or an API token
+supplied through the environment. Technician manifests are rejected before any
+network access.
+
+Versioned binaries, checksums and source are uploaded before the stable site
+aliases. Alias checksums name the actual public download file; signed binary
+bytes remain unchanged. Stable objects store revalidation cache metadata, while
+versioned objects store immutable metadata. Publication checks the public length and ETag against the
+uploaded bytes, requesting identity encoding so compressed checksum responses
+cannot weaken or invalidate the check.
+
+The site names are Windows `qutzlsupport-win64.exe`/`.msi`, macOS
+`qutzlsupport-macos-aarch64.dmg` and `qutzlsupport-macos-x86_64.dmg`, and Linux
+`qutzlsupport-linux-x86_64.deb`/`.rpm`/`.AppImage` plus
+`qutzlsupport-linux-suse-x86_64.rpm`. Corresponding source uses
+`qutzlsupport-source-PLATFORM.tar.gz`, with the architecture in Mac/Linux names.
+The alias plan requires every package and source archive advertised for that
+platform. Unsupported Android, Arch and Linux ARM downloads remain unavailable.
+
+For example, preview a collected CLIENT release with:
+
+```sh
+python scripts/publish_client.py DOWNLOAD_FOLDER --site-aliases
+```
+
+Review the plan and add `--upload` to publish. Publishing is a separate,
+maintainer-triggered operation; merging this repository never uploads a client.
+
+## Current delivery scope
+
+CLIENT 1.5.5 is published for Windows, macOS Intel/Apple Silicon and Linux x64.
+The Windows technician EXE/MSI also passed native installation acceptance and
+remains private. Technician macOS delivery is deferred after hosted Apple Silicon
+runner allocation cancellations. Its retry and collector are stopped; no native
+build failure is being waived for a delivered artifact. Temporary setup-branch
+signing policies and commit pins have been removed. Resume technician Mac builds
+only when requested; it does not block merging the completed builder setup.
 
 ## Validation
 
