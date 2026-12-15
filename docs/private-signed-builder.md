@@ -109,6 +109,13 @@ It does not require a hosted generator. The upstream release is resolved to a
 commit and reused by subsequent build jobs. Corresponding patched source and
 source revisions are retained alongside the generated artifacts.
 
+Windows packaging and Mac signing can reuse retained build artifacts with
+`resume_from_run` and `resume_build_commit`. The workflows verify the exact
+repository, preset, version and successful compilation before reuse. Windows
+also requires a successfully signed payload. When collecting such a run, pass
+`--expected-build-commit` for the original source commit; the manifest records
+both that revision and the workflow revision used for the retry.
+
 Technician payloads, packaging source, installers and final downloads are
 encrypted before CI artifact uploads. Caches are disabled for technician builds.
 Keep the artifact password locally to collect those files. Public CLIENT

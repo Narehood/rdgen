@@ -374,6 +374,33 @@ class DeliveryPolicyTests(SimpleTestCase):
 
 
 class NativeSigningFailureTests(SimpleTestCase):
+    def test_macos_helpers_are_signed_before_the_main_bundle_executable(self):
+        import plistlib
+        location = Path(__file__).resolve().parents[1] / '.github/scripts/sign_macos.py'
+        spec = importlib.util.spec_from_file_location('rdgen_sign_order', location)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as temporary:
+            app = Path(temporary) / 'QutzlSupport.app'
+            executable = app / 'Contents/MacOS/QutzlSupport'
+            executable.parent.mkdir(parents=True)
+            executable.write_bytes(b'\xcf\xfa\xed\xfe' + b'main')
+            service = executable.with_name('service')
+            service.write_bytes(b'\xcf\xfa\xed\xfe' + b'helper')
+            (app / 'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleExecutable': executable.name}))
+            framework = app / 'Contents/Frameworks/Plugin.framework'
+            (framework / 'Resources').mkdir(parents=True)
+            (framework / 'Resources/Info.plist').write_bytes(plistlib.dumps({'CFBundleExecutable': 'Plugin'}))
+            (framework / 'Plugin').write_bytes(b'\xcf\xfa\xed\xfe' + b'plugin')
+            with mock.patch.object(module, 'run') as command:
+                module.sign_contents(app, ('codesign', '--sign', 'test-identity'), Path('entitlements.plist'))
+            signed = [call.args[-1] for call in command.call_args_list]
+            self.assertLess(signed.index(str(service)), signed.index(str(app)))
+            self.assertLess(signed.index(str(framework)), signed.index(str(app)))
+            self.assertNotIn(str(executable), signed)
+            self.assertNotIn(str(framework / 'Plugin'), signed)
+            self.assertIn('--entitlements', command.call_args_list[-1].args)
+
     def test_apple_rejection_never_staples_or_delivers_a_failed_submission(self):
         location = Path(__file__).resolve().parents[1] / '.github/scripts/sign_macos.py'
         spec = importlib.util.spec_from_file_location('rdgen_sign_macos', location)
@@ -443,4 +470,20 @@ class PackagingRecoveryTests(SimpleTestCase):
         jobs['jobs'][1]['conclusion'] = 'failure'
         with mock.patch.object(module, 'get', side_effect=[run, jobs]):
             with self.assertRaisesRegex(ValueError, 'not successfully signed'):
+                module.validate('123', 'a' * 40, 'technician', '1.5.5')
+
+    def test_macos_reuse_requires_both_architectures_and_the_latest_successful_attempt(self):
+        module = self.load_helper('validate_macos_resume')
+        run = {'repository': {'full_name': 'Narehood/rdgen'}, 'head_sha': 'a' * 40,
+               'event': 'workflow_dispatch', 'path': '.github/workflows/generator-macos.yml',
+               'head_branch': 'security/private-signed-builder',
+               'display_title': 'Qutzl Support | macos | technician | 1.5.5'}
+        jobs = {'jobs': [{'id': 1, 'name': 'x86_64-apple-darwin', 'conclusion': 'failure'},
+                         {'id': 2, 'name': 'aarch64-apple-darwin', 'conclusion': 'success'},
+                         {'id': 3, 'name': 'x86_64-apple-darwin', 'conclusion': 'success'}]}
+        with mock.patch.object(module, 'get', side_effect=[run, jobs]):
+            module.validate('123', 'a' * 40, 'technician', '1.5.5')
+        jobs['jobs'].append({'id': 4, 'name': 'aarch64-apple-darwin', 'conclusion': 'failure'})
+        with mock.patch.object(module, 'get', side_effect=[run, jobs]):
+            with self.assertRaisesRegex(ValueError, 'Both Mac architectures'):
                 module.validate('123', 'a' * 40, 'technician', '1.5.5')
