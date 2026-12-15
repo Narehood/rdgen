@@ -63,6 +63,9 @@ def validate_config(config):
         if expected and config[field] != expected:
             raise ValueError(f'The build does not match the approved {field}')
     custom = json.loads(base64.b64decode(config['custom'], validate=True))
+    if (not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]{0,79}', config['appname'])
+            or custom.get('app-name') != config['appname']):
+        raise ValueError('Embedded application identity must match the installer-safe build name')
     override = custom.get('override-settings', {})
     direction = 'incoming' if profile == 'public-support' else 'both'
     if (custom.get('conn-type', 'both') != direction or custom.get('password') or custom.get('salt')

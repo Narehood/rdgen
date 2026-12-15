@@ -189,6 +189,29 @@ class BuildConfigurationTests(TestCase):
         with self.assertRaises(ValueError):
             self.module.validate_config(config)
 
+    @override_settings(RDGEN_ALLOWED_PLATFORMS=('windows', 'macos', 'linux'))
+    def test_embedded_identity_matches_package_paths_and_native_installer_rules(self):
+        for profile, platforms in (('technician', ('windows', 'macos')),
+                                   ('public-support', ('windows', 'macos', 'linux'))):
+            for platform in platforms:
+                with self.subTest(profile=profile, platform=platform), override_settings(RDGEN_BUILD_PROFILE=profile):
+                    result = generate_custom_client({'platform': platform, 'version': '1.5.5'},
+                                                    'https://build.invalid', dispatch=False)
+                    self.assertTrue(result['success'], result)
+                    with mock.patch.dict(os.environ, ZIP_PASSWORD=settings.ZIP_PASSWORD, EXPECTED_BUILD_PROFILE=profile):
+                        config = self.module.read_config(result['zip_path'])
+                    custom = json.loads(base64.b64decode(config['custom']))
+                    self.assertEqual(custom['app-name'], config['appname'])
+                    self.assertRegex(custom['app-name'], r'^[A-Za-z0-9_][A-Za-z0-9_-]*$')
+
+    def test_archive_rejects_a_display_label_as_the_application_identity(self):
+        _, config = self.generate_config()
+        custom = json.loads(base64.b64decode(config['custom']))
+        custom['app-name'] = 'Qutzl Support'
+        config['custom'] = base64.b64encode(json.dumps(custom).encode()).decode()
+        with self.assertRaisesRegex(ValueError, 'application identity'):
+            self.module.validate_config(config)
+
     def test_approved_server_cannot_be_replaced_in_transit(self):
         _, config = self.generate_config()
         with mock.patch.dict(os.environ, EXPECTED_RUSTDESK_SERVER='approved.example'):

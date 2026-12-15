@@ -16,6 +16,12 @@ connections and uses the same attended-only policy for any incoming session.
 Both variants use `branding/qutzl-support.png` for the icon and in-app logo.
 Embedded images from old exported presets are ignored.
 
+The embedded application identifier matches the executable and service name:
+`QutzlSupport` on Windows/macOS and `qutzlsupport` on Linux. RustDesk installers
+reject spaces in that identifier. Windows file descriptions and product labels
+use the friendly `Qutzl Support` name separately. Custom Windows installs ignore
+the stock RustDesk legacy registration.
+
 The preset direction and attended-access settings are applied after advanced
 options. The approved server and public key are checked before compiling.
 Client policy is compiled into the signed executable; writable custom sidecar
@@ -78,6 +84,11 @@ commit pin. Remove validation pins and temporary branch policies when finished.
 Application EXE/DLL files are signed first. Packaging consumes the signed
 payload, then a second signing job signs and verifies final EXE/MSI installers.
 There is no unsigned fallback.
+
+After final signing, separate Windows runners install the EXE and MSI, verify
+the installed files and service, repeat installation or repair, then uninstall.
+The EXE check also verifies that unrelated legacy RustDesk files and registration
+remain intact. Signing credentials are absent from those acceptance jobs.
 
 ## macOS signing and notarization
 

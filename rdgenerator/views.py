@@ -240,7 +240,7 @@ def generate_custom_client(params, full_url, *, dispatch=True):
     if settings == "settingsN":
         decodedCustom['disable-settings'] = 'Y'
     if appname.lower() != "rustdesk":
-        decodedCustom['app-name'] = appname_display
+        decodedCustom['app-name'] = appname
 
     # Permissions and security settings are enforced (override) so they also
     # apply on machines that already have a saved RustDesk configuration.
@@ -360,6 +360,9 @@ def generate_custom_client(params, full_url, *, dispatch=True):
 
     enforce_public_support_policy(decodedCustom)
     if _settings.RDGEN_BUILD_PROFILE in SIGNED_PROFILES:
+        # app-name is an installer/service identifier, not a display-only label.
+        # It must agree with the compiled filename and package paths.
+        decodedCustom['app-name'] = appname
         override['custom-rendezvous-server'] = f'{server}:{serverPort}'
         override['api-server'] = apiServer
     

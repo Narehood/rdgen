@@ -210,6 +210,11 @@ jobs:
           find ./src/lang -name "*.rs" -exec sed -i -e 's|RustDesk|${{ env.appname }}|' {} \;
           sed -i -e 's|RustDesk|${{ env.appname }}|' ./res/msi/Package/License.rtf
 
+      - name: Separate install identity and friendly Windows display name
+        shell: bash
+        run: |
+          python rdgen-tools/.github/patches/isolateWindowsInstall.py
+          python rdgen-tools/.github/scripts/windows_display_name.py
       - name: fix registry if appname has a space
         if: contains(env.appname, ' ')
         shell: bash
@@ -832,5 +837,42 @@ jobs:
       stage: installers
       profile: ${{ inputs.profile }}
     secrets: inherit
+  test-installers:
+    name: Windows installation (${{ matrix.format }})
+    needs: sign-installers
+    if: always() && !cancelled() && needs.sign-installers.result == 'success'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        format:
+          - exe
+          - msi
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - uses: ./.github/actions/download-client-artifact
+        with:
+          name: client-signed-windows
+          path: downloads
+          profile: ${{ inputs.profile }}
+          password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}
+      - name: Install, reinstall or repair, and uninstall the signed client
+        shell: pwsh
+        run: ./.github/scripts/test-windows-install.ps1 -Format ${{ matrix.format }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: windows-installation-check-${{ matrix.format }}
+          path: installation-results
+          retention-days: 7
+          if-no-files-found: warn
 permissions:
   contents: read
