@@ -115,8 +115,11 @@ configuration targeting a different server/key before compilation or signing.
 
 Reuse the existing `qutzlsigning` account and `qutzl-public` certificate profile.
 Create a separate managed identity named `github-rdgen-signing`; do not reuse
-the XCP-ng identity. Grant it Artifact Signing Certificate Profile Signer at
-the `qutzl-public` profile scope.
+the XCP-ng identity. Grant it Artifact Signing Certificate Profile Signer.
+The command-line helper grants this role at the `qutzl-public` profile scope.
+For a portal-only setup, the signing account's IAM page assigns the role at
+`qutzlsigning` account scope, covering all certificate profiles in that account.
+The current RDGen setup uses this portal route.
 
 Create a GitHub environment named `windows-signing`, restricted to deployments
 from the `master` branch. Azure federation must trust that environment:
@@ -131,8 +134,25 @@ Immutable subjects are enabled for this repository. This subject includes its
 owner and repository IDs; do not copy a subject from another repository.
 The client signing workflow also checks the repository and branch before signing.
 
-The identity, federation, and profile-scoped role assignment can be created by
-running `.github/scripts/configure-azure-signing.sh` in an authenticated Azure
+For the portal-only route:
+
+1. Create a user-assigned managed identity named `github-rdgen-signing` in the
+   `Qutzl` subscription, `qutzl-code-signing` resource group, and East US region.
+   Leave isolation scope and resource restrictions at None.
+2. On that identity, open Federated credentials and add a GitHub credential.
+   Use owner `Narehood` with owner ID `9357321`, repository `rdgen` with ID
+   `1295678264`, entity Environment, and environment name `windows-signing`.
+   Name the credential `rdgen-windows-signing`. Confirm the generated subject
+   matches the value above and keep the issuer and audience shown above.
+3. Open `qutzlsigning` > Access control (IAM) > Add role assignment. Select
+   Artifact Signing Certificate Profile Signer, assign access to Managed identity,
+   and select `github-rdgen-signing` under user-assigned managed identities.
+   Review and assign the role. Allow for Azure role propagation before testing.
+4. Save the identity's Client ID as `AZURE_CLIENT_ID` on the GitHub
+   `windows-signing` environment. No client secret is needed.
+
+As an alternative, the identity, federation, and profile-scoped role assignment
+can be created by running `.github/scripts/configure-azure-signing.sh` in an authenticated Azure
 Cloud Shell using Bash. It checks for the existing signing profile before
 creating anything and prints the public client ID needed below. It selects the
 existing signing subscription and verifies its tenant. No signing key or client
@@ -152,9 +172,13 @@ Configure variables on `windows-signing`:
 
 Before building a client, dispatch `generator-windows.yml` with
 `signing_check_only=true` (leave version and ZIP URL empty), or run
-`verify-windows-signing.yml` once it is on the default branch. The check signs a small test DLL and checks Windows trust, the timestamp, and the `Qutzl LLC` publisher. It does
-not compile or distribute RustDesk. Keep `WINDOWS_SIGNING_ENABLED=false` until the
-identity, federation, and role assignment are configured.
+`verify-windows-signing.yml` once it is on the default branch. The check signs a
+small test DLL and checks Windows trust, the timestamp, and the `Qutzl LLC`
+publisher. It does not compile or distribute RustDesk. Keep `WINDOWS_SIGNING_ENABLED=false` until the
+identity, federation, and role assignment are configured. If validating a setup
+branch before merge, temporarily allow only that exact branch in the GitHub
+environment's deployment policies, run the signing-only check, and remove that
+exception when the check finishes. Normal client signing still requires `master`.
 
 There is no unsigned fallback. Separate Windows signing jobs sign and verify
 the inner application EXE/DLL files, then packaging consumes those signed
