@@ -643,7 +643,6 @@ jobs:
             fi
 
             python3 ./build.py --flutter --skip-cargo
-            # Fail loudly if the custom config is not next to the executable.
             # Verify the branded launcher was included in the package.
             if [ "${{ env.appname }}" = "rustdesk" ]; then
               expected_dir="usr/share/rustdesk"
@@ -651,7 +650,10 @@ jobs:
               expected_dir="usr/share/${{ env.appname }}"
             fi
             for name in *.deb; do
-              dpkg-deb -c "$name" | grep -q "$expected_dir/${{ env.appname }}" || {
+              # Read the complete listing before matching: grep -q can close
+              # a pipe early and make dpkg-deb fail under pipefail.
+              contents="$(dpkg-deb -c "$name")"
+              grep -Fq "$expected_dir/${{ env.appname }}" <<< "$contents" || {
                 echo "::error::$name does not contain $expected_dir/${{ env.appname }}"
                 exit 1
               }
@@ -690,7 +692,8 @@ jobs:
             # pinned checkout) has it, so verify both rpms carry it.
             if [[ "${{ env.DRM_IN_STOCK_BUILD }}" == "true" ]]; then
               for name in /workspace/output/*.rpm; do
-                if ! rpm -qlp "$name" | grep -qx /usr/lib/rustdesk/libdrmtap.so.0; then
+                contents="$(rpm -qlp "$name")"
+                if ! grep -Fxq /usr/lib/rustdesk/libdrmtap.so.0 <<< "$contents"; then
                   echo "::error::$name has no /usr/lib/rustdesk/libdrmtap.so.0"
                   exit 1
                 fi
@@ -847,7 +850,7 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y libarchive-tools libfuse2
           sudo pip3 install "setuptools_scm<10"
-          sudo pip3 install git+https://github.com/rustdesk-org/appimage-builder.git
+          sudo pip3 install git+https://github.com/rustdesk-org/appimage-builder.git@4ea36c95c6f3e29ff3c35807c1651ba353302f21
           pushd appimage
           sudo appimage-builder --skip-tests --recipe ./AppImageBuilder-${{ matrix.job.arch }}.yml
           # recipe output is <name>-<version>-<arch>.AppImage, where <version> is the
