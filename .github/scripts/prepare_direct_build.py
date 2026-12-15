@@ -17,15 +17,18 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def release_commit(version):
+    headers = {'Accept': 'application/vnd.github+json'}
+    if os.environ.get('GITHUB_TOKEN'):
+        headers['Authorization'] = 'Bearer ' + os.environ['GITHUB_TOKEN']
     response = requests.get(
-        f'https://api.github.com/repos/rustdesk/rustdesk/git/ref/tags/{version}', timeout=30)
+        f'https://api.github.com/repos/rustdesk/rustdesk/git/ref/tags/{version}', headers=headers, timeout=30)
     response.raise_for_status()
     target = response.json()['object']
     if target['type'] == 'tag':
         if not re.fullmatch(r'[0-9a-f]{40}', target['sha']):
             raise ValueError('Invalid annotated tag')
         response = requests.get(
-            'https://api.github.com/repos/rustdesk/rustdesk/git/tags/' + target['sha'], timeout=30)
+            'https://api.github.com/repos/rustdesk/rustdesk/git/tags/' + target['sha'], headers=headers, timeout=30)
         response.raise_for_status()
         target = response.json()['object']
     if target['type'] != 'commit' or not re.fullmatch(r'[0-9a-f]{40}', target['sha']):

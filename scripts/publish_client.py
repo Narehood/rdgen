@@ -8,6 +8,8 @@ import re
 import subprocess
 from urllib.parse import quote, urlsplit
 
+import requests
+
 from collect_builds import digest, SAFE_NAME, verify_checksums, verify_run, verify_source
 
 
@@ -68,6 +70,10 @@ def publish(directory, config, upload=False):
                        '--content-type', mime, '--cache-control', 'public, max-age=31536000, immutable']
             env = {**os.environ, 'CLOUDFLARE_ACCOUNT_ID': config['account_id'], 'WRANGLER_SEND_METRICS': 'false'}
             subprocess.run(command, env=env, check=True)
+            response = requests.head(url, timeout=30, allow_redirects=False)
+            response.raise_for_status()
+            if response.status_code != 200 or response.headers.get('Content-Length') != str(path.stat().st_size):
+                raise ValueError('The public download endpoint did not confirm the uploaded file')
         results.append({'file': path.name, 'key': key, 'url': url})
     if upload:
         (Path(directory) / 'published.json').write_text(json.dumps(results, indent=2) + '\n', encoding='utf-8')

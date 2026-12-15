@@ -51,6 +51,7 @@ jobs:
           ZIP_PASSWORD: ${{ secrets.ZIP_PASSWORD }}
           EXPECTED_RUSTDESK_SERVER: ${{ vars.RUSTDESK_SERVER }}
           EXPECTED_RUSTDESK_KEY: ${{ vars.RUSTDESK_PUBLIC_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: encrypted-secrets-zip
