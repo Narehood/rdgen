@@ -82,8 +82,11 @@ def verify_source(path, profile, commit):
     return data['rustdesk_commit']
 
 
-def collect(run_id, profile, platform, output_root=None, *, preview_commit=None):
+def collect(run_id, profile, platform, output_root=None, *, preview_commit=None, build_commit=None):
     run, version = verify_run(run_id, profile, platform, preview_commit=preview_commit)
+    source_commit = build_commit or run['head_sha']
+    if not re.fullmatch(r'[0-9a-f]{40}', source_commit):
+        raise ValueError('Specify the exact source build commit')
     parent = Path(output_root or downloads_directory() / 'Qutzl Support').resolve()
     parent.mkdir(parents=True, exist_ok=True)
     category = 'Technician' if profile == 'technician' else 'Public'
@@ -124,7 +127,7 @@ def collect(run_id, profile, platform, output_root=None, *, preview_commit=None)
                 if name in sources:
                     if path.name != 'packaging-source.tar.gz':
                         raise ValueError('Unexpected source archive')
-                    source_revisions.add(verify_source(path, profile, run['head_sha']))
+                    source_revisions.add(verify_source(path, profile, source_commit))
                     filename = name + '.tar.gz'
                 else:
                     if path.suffix not in BINARY_SUFFIXES | {'.sha256'}:
@@ -168,7 +171,8 @@ def collect(run_id, profile, platform, output_root=None, *, preview_commit=None)
         files = [{'name': p.name, 'sha256': digest(p), 'size': p.stat().st_size}
                  for p in sorted(ready.iterdir())]
         manifest = {'profile': profile, 'platform': platform, 'version': version,
-                    'run_id': run_id, 'run_url': run['html_url'], 'rdgen_commit': run['head_sha'],
+                    'run_id': run_id, 'run_url': run['html_url'], 'rdgen_commit': source_commit,
+                    'workflow_commit': run['head_sha'],
                     'branch': run['head_branch'],
                     'rustdesk_commit': source_revisions.pop(), 'files': files}
         (ready / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
@@ -184,6 +188,7 @@ if __name__ == '__main__':
     parser.add_argument('--platform', required=True, choices=('windows', 'macos', 'linux'))
     parser.add_argument('--output-root', type=Path)
     parser.add_argument('--expected-preview-commit', help='Exact reviewed commit for a pre-release build')
+    parser.add_argument('--expected-build-commit', help='Original source commit when reusing a signed payload')
     args = parser.parse_args()
     print(collect(args.run, args.profile, args.platform, args.output_root,
-                  preview_commit=args.expected_preview_commit))
+                  preview_commit=args.expected_preview_commit, build_commit=args.expected_build_commit))

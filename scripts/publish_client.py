@@ -19,7 +19,7 @@ def publication_plan(directory, config):
     if manifest.get('profile') != 'public-support':
         raise ValueError('Technician files cannot be published')
     run, version = verify_run(manifest['run_id'], 'public-support', manifest['platform'])
-    if run['head_sha'] != manifest['rdgen_commit'] or version != manifest['version']:
+    if run['head_sha'] != manifest.get('workflow_commit', manifest['rdgen_commit']) or version != manifest['version']:
         raise ValueError('Manifest does not match its successful public build')
     actual = {p.name for p in directory.iterdir()}
     expected = {item['name'] for item in manifest['files']}

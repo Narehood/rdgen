@@ -384,3 +384,63 @@ class NativeSigningFailureTests(SimpleTestCase):
                 with self.assertRaises(ValueError):
                     module.notarize(Path('unsigned.dmg'), Path('test-key.p8'))
                 command.assert_called_once()
+
+
+class PackagingRecoveryTests(SimpleTestCase):
+    def load_helper(self, name):
+        location = Path(__file__).resolve().parents[1] / f'.github/scripts/{name}.py'
+        spec = importlib.util.spec_from_file_location(name, location)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_generated_flutter_absolute_link_is_skipped_during_source_restore(self):
+        module = self.load_helper('extract_source')
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with tarfile.open(root / 'source.tar.gz', 'w:gz') as archive:
+                source = tarfile.TarInfo('./Cargo.toml')
+                source.size = 4
+                archive.addfile(source, io.BytesIO(b'test'))
+                link = tarfile.TarInfo('./flutter/linux/flutter/ephemeral/.plugin_symlinks/desktop_drop')
+                link.type = tarfile.SYMTYPE
+                link.linkname = '/runner/cache/desktop_drop'
+                archive.addfile(link)
+            module.extract(root / 'source.tar.gz', root / 'output')
+            self.assertEqual((root / 'output/Cargo.toml').read_bytes(), b'test')
+            self.assertFalse((root / 'output/flutter').exists())
+
+    def test_source_restore_still_rejects_traversal_and_external_links(self):
+        module = self.load_helper('extract_source')
+        for name, target in (('../escape', None), ('source/link', '/outside')):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                with tarfile.open(root / 'source.tar.gz', 'w:gz') as archive:
+                    member = tarfile.TarInfo(name)
+                    if target:
+                        member.type = tarfile.SYMTYPE
+                        member.linkname = target
+                    archive.addfile(member)
+                with self.assertRaises(tarfile.FilterError):
+                    module.extract(root / 'source.tar.gz', root / 'output')
+                self.assertFalse((root / 'escape').exists())
+
+    def test_reuse_requires_exact_preset_revision_and_successful_payload_signing(self):
+        module = self.load_helper('validate_windows_resume')
+        run = {'repository': {'full_name': 'Narehood/rdgen'}, 'head_sha': 'a' * 40,
+               'event': 'workflow_dispatch', 'path': '.github/workflows/generator-windows.yml',
+               'head_branch': 'security/private-signed-builder',
+               'display_title': 'Qutzl Support | windows | technician | 1.5.5'}
+        jobs = {'jobs': [{'name': 'Build Windows (x64)', 'conclusion': 'success'},
+                         {'name': 'sign-payload / sign', 'conclusion': 'success'}]}
+        with mock.patch.object(module, 'get', side_effect=[run, jobs]):
+            module.validate('123', 'a' * 40, 'technician', '1.5.5')
+        for commit, profile in (('b' * 40, 'technician'), ('a' * 40, 'public-support')):
+            with self.subTest(commit=commit, profile=profile):
+                with mock.patch.object(module, 'get', return_value=run):
+                    with self.assertRaises(ValueError):
+                        module.validate('123', commit, profile, '1.5.5')
+        jobs['jobs'][1]['conclusion'] = 'failure'
+        with mock.patch.object(module, 'get', side_effect=[run, jobs]):
+            with self.assertRaisesRegex(ValueError, 'not successfully signed'):
+                module.validate('123', 'a' * 40, 'technician', '1.5.5')

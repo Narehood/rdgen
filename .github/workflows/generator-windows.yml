@@ -28,6 +28,16 @@ on:
         type: string
 
 
+      resume_from_run:
+        description: Reuse a successfully signed payload from this run
+        type: string
+        default: ''
+        required: false
+      resume_build_commit:
+        description: Exact source commit for the reused payload
+        type: string
+        default: ''
+        required: false
 env:
   SCITER_RUST_VERSION: "1.75" # https://github.com/rustdesk/rustdesk/discussions/7503, also 1.78 has ABI change which causes our sciter version not working, https://blog.rust-lang.org/2024/03/30/i128-layout-update.html
   RUST_VERSION: "1.75" # sciter failed on m1 with 1.78 because of https://blog.rust-lang.org/2024/03/30/i128-layout-update.html
@@ -56,7 +66,7 @@ jobs:
       contents: read
       id-token: write
   setup:
-    if: ${{ !inputs.signing_check_only }}
+    if: "!inputs.signing_check_only && inputs.resume_from_run == ''"
     uses: ./.github/workflows/prepare-direct-build.yml
     with:
       profile: ${{ inputs.profile }}
@@ -694,8 +704,69 @@ jobs:
       stage: payload
       profile: ${{ inputs.profile }}
     secrets: inherit
+  restore-signed-build:
+    if: "!inputs.signing_check_only && inputs.resume_from_run != '' && github.repository == 'Narehood/rdgen' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/master'
+      || (github.ref == 'refs/heads/security/private-signed-builder' && contains(fromJSON(vars.BUILD_VALIDATION_COMMITS || '[]'), github.sha)))"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate original compiled and signed build
+        run: python3 .github/scripts/validate_windows_resume.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.resume_from_run }}
+          SOURCE_COMMIT: ${{ inputs.resume_build_commit }}
+          SOURCE_VERSION: ${{ inputs.version }}
+          APP_VERSION: ${{ inputs.app_version }}
+          BUILD_PROFILE: ${{ inputs.profile }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: encrypted-secrets-zip
+          path: restore/encrypted-secrets-zip
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.resume_from_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: encrypted-secrets-zip
+          path: restore/encrypted-secrets-zip/*
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-packaging-source
+          path: restore/windows-packaging-source
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.resume_from_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-packaging-source
+          path: restore/windows-packaging-source/*
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-signed-payload
+          path: restore/windows-signed-payload
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.resume_from_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-signed-payload
+          path: restore/windows-signed-payload/*
+          if-no-files-found: error
+          retention-days: 7
   package-windows:
-    needs: sign-payload
+    needs:
+      - sign-payload
+      - restore-signed-build
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -718,11 +789,9 @@ jobs:
           profile: ${{ inputs.profile }}
           password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}
       - name: Restore patched source
-        shell: python
-        run: |
-          import tarfile
-          with tarfile.open("packaging-source.tar.gz") as archive:
-              archive.extractall("source", filter="data")
+        shell: bash
+        run: |-
+          python rdgen-tools/.github/scripts/extract_source.py packaging-source.tar.gz source
       - uses: ./rdgen-tools/.github/actions/download-client-artifact
         with:
           name: windows-signed-payload
@@ -748,6 +817,8 @@ jobs:
           retention-days: 7
           profile: ${{ inputs.profile }}
           password: ${{ secrets.PRIVATE_ARTIFACT_PASSWORD }}
+    if: always() && !cancelled() && ((inputs.resume_from_run == '' && needs.sign-payload.result == 'success') || (inputs.resume_from_run != '' && needs.restore-signed-build.result
+      == 'success'))
   sign-installers:
     needs: package-windows
     uses: ./.github/workflows/sign-windows.yml

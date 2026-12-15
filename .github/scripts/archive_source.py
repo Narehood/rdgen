@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import tarfile
 
-excluded = {'output', 'signed', 'unsigned', '.git', '.dart_tool', '.venv', 'target', 'vcpkg', 'rdgen-tools',
+excluded = {'ephemeral', '.plugin_symlinks', 'output', 'signed', 'unsigned', '.git', '.dart_tool', '.venv', 'target', 'vcpkg', 'rdgen-tools',
             'rustdesk', 'secrets.zip', 'packaging-source.tar.gz', 'node_modules', 'installed',
             'windows-x64-release.zip', 'usbmmidd_v2.zip', 'rustdesk_printer_driver_v4-1.4.zip'}
 
