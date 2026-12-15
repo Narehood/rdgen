@@ -47,6 +47,33 @@ function Invoke-TestInstaller([string]$Phase) {
     }
 }
 
+function Read-ClientValue([string]$Switch) {
+    # PowerShell may return early for GUI executables and close a pipeline
+    # before Rust prints its CLI result. Own the pipes until the process exits.
+    $taskInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $taskInfo.FileName = $taskInstalledExe
+    $taskInfo.Arguments = $Switch
+    $taskInfo.UseShellExecute = $false
+    $taskInfo.CreateNoWindow = $true
+    $taskInfo.RedirectStandardOutput = $true
+    $taskInfo.RedirectStandardError = $true
+    $taskProbe = [System.Diagnostics.Process]::new()
+    $taskProbe.StartInfo = $taskInfo
+    try {
+        if (!$taskProbe.Start()) { throw 'Could not start the installed CLI probe.' }
+        $taskStdout = $taskProbe.StandardOutput.ReadToEndAsync()
+        $taskStderr = $taskProbe.StandardError.ReadToEndAsync()
+        if (!$taskProbe.WaitForExit(30000)) {
+            $taskProbe.Kill($true)
+            throw "Installed CLI probe timed out: $Switch"
+        }
+        $taskValue = $taskStdout.GetAwaiter().GetResult().Trim()
+        $taskErrorText = $taskStderr.GetAwaiter().GetResult().Trim()
+        if ($taskProbe.ExitCode -ne 0 -or !$taskValue) { throw "Installed CLI probe failed: $Switch ($taskErrorText)" }
+        return $taskValue
+    } finally { $taskProbe.Dispose() }
+}
+
 function Assert-Installed {
     $taskDeadline = [DateTime]::UtcNow.AddSeconds(60)
     do {
@@ -58,11 +85,11 @@ function Assert-Installed {
     if ([IO.Path]::GetFullPath($taskRegistration.InstallLocation).TrimEnd('\') -ne $taskInstallRoot.TrimEnd('\')) {
         throw 'Installer registration points to a different application directory.'
     }
-    $taskBuildDate = ((& $taskInstalledExe --build-date) | Out-String).Trim()
+    $taskBuildDate = Read-ClientValue '--build-date'
     if ($taskBuildDate -notmatch '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$' -or $taskRegistration.BuildDate -ne $taskBuildDate) {
         throw 'Installed build date disagrees with registration; this would show a false upgrade notice.'
     }
-    $taskVersion = ((& $taskInstalledExe --version) | Out-String).Trim()
+    $taskVersion = Read-ClientValue '--version'
     if ($taskVersion -notmatch '^\d+\.\d+\.\d+') { throw 'Installed executable did not report its version.' }
     & "$PSScriptRoot/verify-windows.ps1" -Directory $taskInstallRoot
     if ((Get-Item -LiteralPath $taskInstalledExe).VersionInfo.FileDescription -ne 'Qutzl Support') {

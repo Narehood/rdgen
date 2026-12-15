@@ -510,3 +510,18 @@ class PackagingRecoveryTests(SimpleTestCase):
         with mock.patch.object(module, 'get', side_effect=[run, jobs]):
             with self.assertRaisesRegex(ValueError, 'Both Mac architectures'):
                 module.validate('123', 'a' * 40, 'technician', '1.5.5')
+
+    def test_windows_acceptance_retry_requires_final_installer_signing(self):
+        module = self.load_helper('validate_windows_resume')
+        run = {'repository': {'full_name': 'Narehood/rdgen'}, 'head_sha': 'a' * 40,
+               'event': 'workflow_dispatch', 'path': '.github/workflows/generator-windows.yml',
+               'head_branch': 'security/private-signed-builder',
+               'display_title': 'Qutzl Support | windows | technician | 1.5.5'}
+        jobs = {'jobs': [{'name': 'Build Windows (x64)', 'conclusion': 'success'},
+                         {'name': 'sign-payload / sign', 'conclusion': 'success'}]}
+        with mock.patch.object(module, 'get', side_effect=[run, jobs]):
+            with self.assertRaisesRegex(ValueError, 'Source installers'):
+                module.validate('123', 'a' * 40, 'technician', '1.5.5', require_installers=True)
+        jobs['jobs'].append({'name': 'sign-installers / sign', 'conclusion': 'success'})
+        with mock.patch.object(module, 'get', side_effect=[run, jobs]):
+            module.validate('123', 'a' * 40, 'technician', '1.5.5', require_installers=True)

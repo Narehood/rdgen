@@ -14,7 +14,7 @@ def get(path):
         return json.load(response)
 
 
-def validate(run_id, commit, profile, version):
+def validate(run_id, commit, profile, version, require_installers=False):
     if not run_id.isdigit() or not re.fullmatch(r'[0-9a-f]{40}', commit):
         raise ValueError('Specify an exact source run and build commit')
     run = get('actions/runs/' + run_id)
@@ -30,9 +30,12 @@ def validate(run_id, commit, profile, version):
         raise ValueError('Source client did not compile successfully')
     if not any(j['name'] == 'sign-payload / sign' and j['conclusion'] == 'success' for j in jobs):
         raise ValueError('Source payload was not successfully signed and verified')
+    if require_installers and not any(j['name'] == 'sign-installers / sign' and j['conclusion'] == 'success' for j in jobs):
+        raise ValueError('Source installers were not successfully signed and verified')
     print('Verified the original compiled and signed Windows payload for packaging reuse.')
 
 
 if __name__ == '__main__':
     validate(os.environ['SOURCE_RUN'], os.environ['SOURCE_COMMIT'],
-             os.environ['BUILD_PROFILE'], os.environ['APP_VERSION'] or os.environ['SOURCE_VERSION'])
+             os.environ['BUILD_PROFILE'], os.environ['APP_VERSION'] or os.environ['SOURCE_VERSION'],
+             os.environ.get('REQUIRE_SIGNED_INSTALLERS') == 'true')

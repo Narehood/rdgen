@@ -126,6 +126,9 @@ repository, preset, version and successful compilation before reuse. Windows
 also requires a successfully signed payload. When collecting such a run, pass
 `--expected-build-commit` for the original source commit; the manifest records
 both that revision and the workflow revision used for the retry.
+Windows acceptance checks can also reuse final signed installers with
+`validate_from_run` and `validate_build_commit`; this verifies both signing
+stages before running fresh installation tests without recompilation.
 
 Technician payloads, packaging source, installers and final downloads are
 encrypted before CI artifact uploads. Caches are disabled for technician builds.
