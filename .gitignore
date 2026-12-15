@@ -13,4 +13,5 @@ data_*.json
 *.sqlite3*
 *.zip
 *.png
+!branding/qutzl-support.png
 *.zip

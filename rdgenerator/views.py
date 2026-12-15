@@ -19,6 +19,7 @@ from .advanced_keys import ADVANCED_KEYS
 from .models import GithubRun
 from .versions import latest_release_version
 from .policy import enforce_public_support_policy, validate_build_input
+from .presets import BRANDING_DIRECTORY, default_branding, public_defaults
 from django.views.decorators.http import require_POST
 from PIL import Image
 from urllib.parse import quote
@@ -85,6 +86,8 @@ def generate_custom_client(params, full_url):
         dict with 'success' key. On success: also includes 'uuid', 'filename', 'platform', 'log_url'.
         On failure: includes 'error' and optionally 'status_code'.
     """
+    if _settings.RDGEN_BUILD_PROFILE == 'public-support':
+        params = {**public_defaults(params.get('platform')), **params}
     errors = validate_build_input(params)
     if errors:
         return {'success': False, 'error': '; '.join(f'{k}: {v}' for k, v in errors.items()), 'status_code': 400}
@@ -109,6 +112,9 @@ def generate_custom_client(params, full_url):
     # the self-hosted update URL instead.
     if update_public_key:
         removeNewVersionNotif = False
+    if _settings.RDGEN_BUILD_PROFILE == 'public-support':
+        removeNewVersionNotif = True
+        update_public_key = ''
     server = params.get('serverIP', '') or _settings.RUSTDESK_SERVER
     serverPort = params.get('serverPort', '')
     key = params.get('key', '') or _settings.RUSTDESK_PUBLIC_KEY
@@ -194,6 +200,8 @@ def generate_custom_client(params, full_url):
         iconfile = params.get('iconfile')
         if not iconfile:
             iconfile = params.get('iconbase64')
+        if not iconfile and _settings.RDGEN_BUILD_PROFILE == 'public-support':
+            iconfile = default_branding()
         iconlink_url, iconlink_uuid, iconlink_file = save_png(iconfile,myuuid,full_url,"icon.png")
     except:
         logger.info("failed to get icon, using default")
@@ -204,6 +212,8 @@ def generate_custom_client(params, full_url):
         logofile = params.get('logofile')
         if not logofile:
             logofile = params.get('logobase64')
+        if not logofile and _settings.RDGEN_BUILD_PROFILE == 'public-support':
+            logofile = default_branding()
         logolink_url, logolink_uuid, logolink_file = save_png(logofile,myuuid,full_url,"logo.png")
     except:
         logger.info("failed to get logo")
@@ -550,6 +560,10 @@ def generator_view(request):
         'advanced_keys': ADVANCED_KEYS,
         'build_profile': _settings.RDGEN_BUILD_PROFILE,
     })
+
+
+def branding(request):
+    return FileResponse(open(BRANDING_DIRECTORY / 'qutzl-support.png', 'rb'), content_type='image/png')
 
 
 def _expected_files_for_platform(filename, platform):

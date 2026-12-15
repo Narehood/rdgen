@@ -91,11 +91,14 @@ class PublicSupportPolicyTests(SimpleTestCase):
         self.assertEqual(form.fields['direction'].initial, 'incoming')
         self.assertEqual(form.fields['passApproveMode'].initial, 'click')
         self.assertNotIn('master', dict(form.fields['version'].choices))
+        self.assertEqual(form.initial['appname'], 'Qutzl Support')
+        self.assertEqual(form.initial['compname'], 'Qutzl LLC')
+        self.assertEqual(form.initial['theme'], 'dark')
 
     def test_manual_options_cannot_reenable_password_or_outgoing_access(self):
         config = {'conn-type': 'both', 'password': 'shared-secret', 'salt': 'shared-salt',
                   'override-settings': {'approve-mode': 'password', 'direct-server': 'Y',
-                                        'allow-hide-cm': 'Y', 'default-connect-password': 'shared-secret'},
+                                'allow-hide-cm': 'Y', 'allow-auto-update': 'Y', 'default-connect-password': 'shared-secret'},
                   'default-settings': {'password': 'shared-secret'}}
         enforce_public_support_policy(config)
         self.assertEqual(config['conn-type'], 'incoming')
@@ -105,6 +108,7 @@ class PublicSupportPolicyTests(SimpleTestCase):
         self.assertEqual(override['approve-mode'], 'click')
         self.assertEqual(override['direct-server'], 'N')
         self.assertEqual(override['allow-hide-cm'], 'N')
+        self.assertEqual(override['allow-auto-update'], 'N')
         self.assertNotIn('default-connect-password', override)
         self.assertNotIn('password', config['default-settings'])
 
@@ -141,7 +145,9 @@ class BuildConfigurationTests(TestCase):
             result = generate_custom_client({
                 'exename': 'support', 'version': '1.5.4', 'direction': 'both',
                 'permanentPassword': 'should-not-ship',
-                'overrideManual': 'conn-type=outgoing\napprove-mode=password\npassword=should-not-ship\ncustom-rendezvous-server=bad.example',
+                'update_public_key': 'must-not-enable-updates',
+                'removeNewVersionNotif': False,
+                'overrideManual': 'conn-type=outgoing\napprove-mode=password\npassword=should-not-ship\ncustom-rendezvous-server=bad.example\nallow-auto-update=Y',
             }, 'https://rdgen.example.internal')
         self.assertTrue(result['success'], result)
         archive_path = next(Path('temp_zips').glob('*.zip'))
@@ -154,6 +160,10 @@ class BuildConfigurationTests(TestCase):
         self.assertNotIn('should-not-ship', json.dumps(custom))
         self.assertEqual(custom['conn-type'], 'incoming')
         self.assertEqual(custom['override-settings']['approve-mode'], 'click')
+        self.assertEqual(custom['override-settings']['allow-auto-update'], 'N')
+        self.assertEqual(config['removeNewVersionNotif'], 'true')
+        self.assertEqual(config['update_public_key'], '')
+        self.assertEqual(Path('png', result['uuid'], 'icon.png').read_bytes()[:8], b'\x89PNG\r\n\x1a\n')
         self.assertNotEqual(custom['override-settings']['custom-rendezvous-server'], 'bad.example')
         self.assertTrue(Path('temp_zips', f"secrets_{result['uuid']}.zip").is_file())
 

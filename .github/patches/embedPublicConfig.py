@@ -17,6 +17,7 @@ def patch_source(source, encoded):
     override = config.get('override-settings', {})
     if (config.get('conn-type') != 'incoming' or config.get('password') or config.get('salt')
             or override.get('approve-mode') != 'click'
+            or override.get('allow-auto-update') != 'N'
             or override.get('allow-logon-screen-password') != 'N'):
         raise ValueError('Only attended incoming support configurations can be embedded')
     marker = '// RDGEN_PUBLIC_SUPPORT_CONFIG'

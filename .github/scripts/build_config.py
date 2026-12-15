@@ -53,6 +53,8 @@ def validate_config(config):
             raise ValueError(f'Invalid boolean: {key}')
     if config['rdgen'] != 'true':
         raise ValueError('Only this private RDGen instance can supply builds')
+    if config['removeNewVersionNotif'] != 'true' or config['update_public_key']:
+        raise ValueError('Public support builds use manually distributed signed updates')
     for variable, field in (('EXPECTED_RUSTDESK_SERVER', 'server'), ('EXPECTED_RUSTDESK_KEY', 'key')):
         expected = os.environ.get(variable, '')
         if expected and config[field] != expected:
@@ -64,6 +66,7 @@ def validate_config(config):
             or override.get('direct-server') != 'N'
             or override.get('allow-hide-cm') != 'N'
             or override.get('allow-logon-screen-password') != 'N'
+            or override.get('allow-auto-update') != 'N'
             or override.get('custom-rendezvous-server') != config['server'] + ':' + config['serverPort']
             or override.get('allow-remote-config-modification') != 'N'):
         raise ValueError('Public builds must be incoming-only and require click approval without a password')

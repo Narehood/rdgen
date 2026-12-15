@@ -6,6 +6,7 @@ from django.conf import settings as django_settings
 from PIL import Image
 
 from .versions import is_supported_version, latest_release_version, version_choices
+from .presets import public_defaults
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,8 @@ class VersionChoiceField(forms.ChoiceField):
 
 class GenerateForm(forms.Form):
     def __init__(self, *args, **kwargs):
+        if django_settings.RDGEN_BUILD_PROFILE == 'public-support':
+            kwargs['initial'] = {**public_defaults(), **kwargs.get('initial', {})}
         super().__init__(*args, **kwargs)
         # Choices are fetched (and cached) from the official releases so new
         # versions show up without a code change. The default is the newest
@@ -50,7 +53,8 @@ class GenerateForm(forms.Form):
             for name, value in (('direction', 'incoming'), ('passApproveMode', 'click'),
                                 ('verificationMethod', 'use-temporary-password'),
                                 ('permanentPassword', ''), ('hidecm', False),
-                                ('enableDirectIP', False), ('enableRemoteModi', False)):
+                                ('enableDirectIP', False), ('enableRemoteModi', False),
+                                ('removeNewVersionNotif', True)):
                 self.fields[name].initial = value
                 self.fields[name].disabled = True
 

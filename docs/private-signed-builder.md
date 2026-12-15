@@ -7,6 +7,20 @@ logon-screen password exception. These options are compiled into the application
 before native signing. Changing or deleting a sidecar configuration does not
 change this policy.
 
+The default Qutzl Support preset comes from the supplied incoming-only CLIENT
+configuration, including its icon/logo, dark theme, company name, and permissions.
+It uses `remote.qutzl.net` and the approved public server key. The obsolete
+1.4.9 version selection is replaced by the current stable release selection.
+Windows keeps the `qutzlsupport-win64` download name; selecting macOS uses
+`qutzlsupport` with the architecture suffix. The bidirectional technician
+configuration is excluded from the public preset.
+
+Built-in update notifications and automatic updating are disabled. The compiled
+override sets `allow-auto-update=N`; the public flow cannot enable the custom
+update-server patch. Distribute newer versions as fresh signed downloads until
+an update mechanism that verifies the custom release and preserves its policy
+is implemented and tested.
+
 The generator and its API remain private behind NetBird and authentication.
 Optional public GitHub Releases contain only the signed downloads, checksums,
 and corresponding patched source. They never expose the generator or its data
@@ -28,10 +42,9 @@ host binding is loopback; if the proxy reaches the host through NetBird, set
 
 The container workflow publishes `ghcr.io/narehood/rdgen:<full-commit-SHA>` after
 the unit and container checks pass. `latest` is updated only from `master`.
-Prefer a tested commit tag for the Portainer stack. GitHub initially makes a
-new container package private: either configure GHCR registry authentication
-in Portainer or change the RDGen package visibility to public once. The image
-contains source code, not deployment credentials.
+The stack defaults to a tested image digest. The published RDGen image has
+been verified as anonymously pullable, so Portainer needs no registry login.
+The image contains source code, not deployment credentials.
 
 The instructions below also describe the regular Docker Compose deployment.
 
@@ -118,6 +131,11 @@ That subject matches this repository's current default OIDC format. If immutable
 subjects are enabled later, read the repository OIDC settings and use the new
 ID-qualified subject instead; do not copy a subject from another repository.
 The workflow also checks the repository and branch before signing.
+
+The identity, federation, and profile-scoped role assignment can be created by
+running `.github/scripts/configure-azure-signing.sh` in an authenticated Azure
+Cloud Shell using Bash. It checks for the existing signing profile before
+creating anything and prints the public client ID needed below.
 
 Configure variables on `windows-signing`:
 

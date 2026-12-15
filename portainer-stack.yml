@@ -1,7 +1,7 @@
 # Docker Standalone stack: paste into Portainer's Web editor and set variables.
 services:
   rdgen:
-    image: ${RDGEN_IMAGE:-ghcr.io/narehood/rdgen:latest}
+    image: ${RDGEN_IMAGE:-ghcr.io/narehood/rdgen@sha256:01c0162e427e7094c686685489c83299dbece43f3ba3884f491240259e26fa40}
     restart: unless-stopped
     environment:
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY}

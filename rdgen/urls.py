@@ -20,6 +20,7 @@ from rdgenerator import views, api_views
 urlpatterns = [
     path('', views.generator_view),
     path('generator', views.generator_view),
+    path('branding/qutzl-support.png', views.branding),
     path('check_for_file', views.check_for_file),
     path('download', views.download),
     path('updategh', views.update_github_run),

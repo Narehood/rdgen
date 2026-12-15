@@ -87,6 +87,7 @@ def enforce_public_support_policy(custom):
         'enable-trusted-devices': 'N',
         'allow-remote-cm-modification': 'N',
         'hide-stop-service': 'N',
+        'allow-auto-update': 'N',
     })
     # A default password is unnecessary for attended support and could be
     # extracted from a public client even if it only initiated connections.
