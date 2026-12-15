@@ -67,6 +67,7 @@ jobs:
     needs: [generate-bridge, setup]
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         job:
           - {target: x86_64-apple-darwin, os: macos-26-intel, extra-build-args: "", extra-cargo-features: "", arch: x86_64, vcpkg-triplet: x64-osx}
@@ -367,14 +368,17 @@ jobs:
           python themeColors.py
 
       - name: Install build runtime
+        timeout-minutes: 5
+        shell: bash
         run: |
-          brew install llvm create-dmg
-          # pkg-config is handled in a separate step, because it may be already installed by `macos-latest`(14.7.1) runner
-          if command -v pkg-config &>/dev/null; then
-              echo "pkg-config is already installed"
-          else
-              brew install pkg-config
-          fi
+          # The hosted image already supplies LLVM 20. Installing the current
+          # unversioned formula builds LLVM from source on Intel hosts.
+          llvm_prefix="$(brew --prefix llvm@20)"
+          test -s "$llvm_prefix/lib/libclang.dylib"
+          "$llvm_prefix/bin/clang" --version
+          echo "LIBCLANG_PATH=$llvm_prefix/lib" >> "$GITHUB_ENV"
+          echo "LLVM_CONFIG_PATH=$llvm_prefix/bin/llvm-config" >> "$GITHUB_ENV"
+          command -v pkg-config
 
       - name: Install NASM
         run: |

@@ -37,6 +37,7 @@ jobs:
     environment: macos-signing
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         include:
           - {arch: x86_64, os: macos-26-intel}
