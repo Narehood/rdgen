@@ -75,13 +75,24 @@ function Read-ClientValue([string]$Switch) {
 }
 
 function Assert-Installed {
-    $taskDeadline = [DateTime]::UtcNow.AddSeconds(60)
+    $taskDeadline = [DateTime]::UtcNow.AddSeconds(90)
+    $taskReady = $false
     do {
-        if ((Test-Path -LiteralPath $taskInstalledExe) -and (Test-Path -LiteralPath $taskStateKey)) { break }
+        $taskRegistration = Get-ItemProperty -LiteralPath $taskStateKey -ErrorAction SilentlyContinue
+        $taskPendingService = Get-Service -Name $AppName -ErrorAction SilentlyContinue
+        $taskServiceReady = $false
+        if ($taskPendingService) {
+            $taskServiceReady = $taskPendingService.Status -eq 'Running'
+            $taskPendingService.Dispose()
+        }
+        if ((Test-Path -LiteralPath $taskInstalledExe) -and $taskRegistration.InstallLocation -and
+            $taskRegistration.BuildDate -and $taskServiceReady) {
+            $taskReady = $true
+            break
+        }
         Start-Sleep -Seconds 1
     } while ([DateTime]::UtcNow -lt $taskDeadline)
-    if (!(Test-Path -LiteralPath $taskInstalledExe)) { throw 'Installer did not create the application executable.' }
-    $taskRegistration = Get-ItemProperty -LiteralPath $taskStateKey
+    if (!$taskReady) { throw 'Installer did not finish registration and service startup within 90 seconds.' }
     if ([IO.Path]::GetFullPath($taskRegistration.InstallLocation).TrimEnd('\') -ne $taskInstallRoot.TrimEnd('\')) {
         throw 'Installer registration points to a different application directory.'
     }
@@ -138,6 +149,12 @@ if ($Format -eq 'msi') {
     Set-Content -LiteralPath $taskReinstallMarker -Value 'Reinstallation should replace this directory.'
 }
 Invoke-TestInstaller $taskSecondPhase
+if ($Format -eq 'exe') {
+    # The portable launcher can exit before its install child starts replacing
+    # the old directory; do not mistake the original installation for success.
+    $taskDeadline = [DateTime]::UtcNow.AddSeconds(90)
+    while ((Test-Path -LiteralPath $taskReinstallMarker) -and [DateTime]::UtcNow -lt $taskDeadline) { Start-Sleep -Seconds 1 }
+}
 $taskRepeated = Assert-Installed
 if ($Format -eq 'exe' -and (Test-Path -LiteralPath $taskReinstallMarker)) { throw 'EXE reinstallation did not replace the installed directory.' }
 if ($Format -eq 'msi' -and (Get-FileHash -LiteralPath $taskRepairTarget).Hash -ne $taskExpectedLogoHash) { throw 'MSI repair did not restore the missing logo.' }
