@@ -1,0 +1,38 @@
+# Docker Standalone stack: paste into Portainer's Web editor and set variables.
+services:
+  rdgen:
+    image: ${RDGEN_IMAGE:-ghcr.io/narehood/rdgen:latest}
+    restart: unless-stopped
+    environment:
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY}
+      RDGEN_USERNAME: ${RDGEN_USERNAME:-michael}
+      RDGEN_PASSWORD: ${RDGEN_PASSWORD:?Set RDGEN_PASSWORD}
+      RDGEN_API_TOKEN: ${RDGEN_API_TOKEN:?Set RDGEN_API_TOKEN}
+      RDGEN_RUNNER_TOKEN: ${RDGEN_RUNNER_TOKEN:?Set RDGEN_RUNNER_TOKEN}
+      ZIP_PASSWORD: ${ZIP_PASSWORD:?Set ZIP_PASSWORD}
+      GHBEARER: ${GHBEARER:?Set a fine-grained GitHub token}
+      GHUSER: Narehood
+      REPONAME: rdgen
+      GHBRANCH: master
+      GENURL: https://rdgen.qutzl.net
+      ALLOWED_HOSTS: rdgen.qutzl.net,localhost,127.0.0.1
+      CSRF_TRUSTED_ORIGINS: https://rdgen.qutzl.net
+      PROTOCOL: https
+      RDGEN_BUILD_PROFILE: public-support
+      RDGEN_ALLOWED_PLATFORMS: windows,macos
+      RUSTDESK_SERVER: remote.qutzl.net
+      RUSTDESK_PUBLIC_KEY: qga3wUgYLmPww2JgOS5wUMorrSFJu5PFiFrcNvlulFA=
+      RDGEN_DATA_DIR: /data
+      LOG_FORMAT: json
+    ports:
+      - "${RDGEN_BIND_IP:-127.0.0.1}:8000:8000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    volumes:
+      - rdgen-data:/data
+
+volumes:
+  rdgen-data:

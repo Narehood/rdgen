@@ -3,6 +3,8 @@ db.sqlite3
 gunicorn.conf
 .venv
 .env
+.env.*
+!.env.example
 exe/
 png/
 temp_zips/

@@ -1,6 +1,7 @@
 .git
 .venv
 .env
+.env.*
 *.sqlite3*
 exe
 png

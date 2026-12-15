@@ -16,6 +16,25 @@ public, even if they require a GitHub login to download.
 
 ## Deploy the container
 
+For Portainer on Docker Standalone, use `portainer-stack.yml` in **Stacks →
+Add stack → Web editor**. It uses a prebuilt GHCR image and explicit environment
+variables, so there is no local build or `env_file` path to resolve. Configure
+the stack variables in Portainer or use **Load variables from .env file**.
+
+This stack is configured for `https://rdgen.qutzl.net`. Route that hostname
+through your existing private proxy to the container's port 8000. The default
+host binding is loopback; if the proxy reaches the host through NetBird, set
+`RDGEN_BIND_IP` to that host's NetBird address. Keep the hostname/proxy private.
+
+The container workflow publishes `ghcr.io/narehood/rdgen:<full-commit-SHA>` after
+the unit and container checks pass. `latest` is updated only from `master`.
+Prefer a tested commit tag for the Portainer stack. GitHub initially makes a
+new container package private: either configure GHCR registry authentication
+in Portainer or change the RDGen package visibility to public once. The image
+contains source code, not deployment credentials.
+
+The instructions below also describe the regular Docker Compose deployment.
+
 1. Clone this repository onto the Docker host. Copy `.env.example` to `.env`.
 2. Generate a different random value for `SECRET_KEY`, `RDGEN_PASSWORD`,
    `RDGEN_API_TOKEN`, `RDGEN_RUNNER_TOKEN`, and `ZIP_PASSWORD`. For each, run:

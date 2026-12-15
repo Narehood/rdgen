@@ -1,8 +1,6 @@
 name: Private builder checks
 on:
-  pull_request:
-  push:
-    branches: [master]
+  workflow_call:
 permissions:
   contents: read
 jobs:
