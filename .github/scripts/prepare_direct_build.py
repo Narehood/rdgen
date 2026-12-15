@@ -41,14 +41,17 @@ def prepare(output_directory):
     platform = os.environ['BUILD_PLATFORM']
     version = os.environ['SOURCE_VERSION']
     app_version = os.environ.get('APP_VERSION', '')
-    if profile not in ('public-support', 'technician') or platform not in ('windows', 'macos'):
+    if profile not in ('public-support', 'technician') or platform not in ('windows', 'macos', 'linux'):
         raise ValueError('Unknown signed client preset or platform')
+    if platform == 'linux' and profile != 'public-support':
+        raise ValueError('Linux builds are CLIENT-only')
     if not VERSION.fullmatch(version) or (app_version and not VERSION.fullmatch(app_version)):
         raise ValueError('Choose an explicit release and a valid application version')
     for variable in ('ZIP_PASSWORD', 'EXPECTED_RUSTDESK_SERVER', 'EXPECTED_RUSTDESK_KEY'):
         if not os.environ.get(variable):
             raise ValueError(f'{variable} must be configured')
     os.environ.update(DJANGO_SETTINGS_MODULE='rdgen.settings',
+                      RDGEN_ALLOWED_PLATFORMS='windows,macos,linux',
                       RDGEN_BUILD_PROFILE=profile, EXPECTED_BUILD_PROFILE=profile,
                       RUSTDESK_SERVER=os.environ['EXPECTED_RUSTDESK_SERVER'],
                       RUSTDESK_PUBLIC_KEY=os.environ['EXPECTED_RUSTDESK_KEY'])

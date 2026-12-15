@@ -69,11 +69,11 @@ Before building a client, dispatch the Windows generator with
 the `Qutzl LLC` publisher, and an RFC 3161 timestamp. All client build jobs are
 skipped. If checking a setup branch before merge, temporarily allow only that
 exact branch in the environment policy, then remove the exception when finished.
-Normal client signing requires `master`. A private Windows technician test may
-also be authorized from the reviewed setup branch by pinning its exact commit in
-`WINDOWS_TECHNICIAN_PREVIEW_SHA` and temporarily allowing that branch in the
-signing environment. This exception does not allow CLIENT builds. Remove both
-the commit pin and the temporary branch policy when the test run is finished.
+Normal client signing uses `master`. Pre-release validation builds may also run
+from the reviewed setup branch when their exact commit is listed in
+`BUILD_VALIDATION_COMMITS` and that branch is temporarily allowed in the signing
+environment. The original private Windows test also supports its dedicated
+commit pin. Remove validation pins and temporary branch policies when finished.
 
 Application EXE/DLL files are signed first. Packaging consumes the signed
 payload, then a second signing job signs and verifies final EXE/MSI installers.
@@ -126,10 +126,10 @@ Use `scripts/collect_builds.py --run RUN_ID --profile PRESET --platform PLATFORM
 to collect a successful run. It verifies the repository, branch, workflow,
 preset, checksums and source revision metadata. Windows files also undergo a
 local Authenticode check when collected on Windows. Downloads go into separate
-version, preset, platform and run folders under the user's Downloads directory.
+Technician/Public, version, platform and run folders under the user's Downloads directory.
 The technician decryption key may be supplied through the environment or the
-maintainer's local credential store. For an authorized setup-branch technician
-test, collection additionally requires `--expected-preview-commit` with the exact
+maintainer's local credential store. For an authorized setup-branch validation
+build, collection additionally requires `--expected-preview-commit` with the exact
 reviewed commit. Public publication always requires a successful CLIENT run from
 `master`.
 

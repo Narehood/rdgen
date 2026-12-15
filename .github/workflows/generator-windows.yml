@@ -437,7 +437,7 @@ jobs:
         with:
           vcpkgDirectory: C:\vcpkg
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
-          doNotCache: false
+          doNotCache: ${{ inputs.profile == 'technician' }}
 
       - name: Install vcpkg dependencies
         env:

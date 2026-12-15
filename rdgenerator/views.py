@@ -194,6 +194,8 @@ def generate_custom_client(params, full_url, *, dispatch=True):
     # workflow's directory rename stay in sync.
     if appname.lower() == "rustdesk":
         appname = "rustdesk"
+    if platform == 'linux':
+        appname = appname.lower()
     myuuid = str(uuid.uuid4())
 
     try:

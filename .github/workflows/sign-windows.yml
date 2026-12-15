@@ -22,10 +22,9 @@ permissions:
 jobs:
   sign:
     if: >-
-      github.repository == 'Narehood/rdgen' && github.event_name == 'workflow_dispatch' &&
-      (github.ref == 'refs/heads/master' ||
-       (github.ref == 'refs/heads/security/private-signed-builder' &&
-        github.sha == vars.WINDOWS_TECHNICIAN_PREVIEW_SHA && inputs.profile == 'technician'))
+      github.repository == 'Narehood/rdgen' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/master' || (github.ref == 'refs/heads/security/private-signed-builder'
+      && github.sha == vars.WINDOWS_TECHNICIAN_PREVIEW_SHA && inputs.profile == 'technician') || (github.ref == 'refs/heads/security/private-signed-builder' && contains(fromJSON(vars.BUILD_VALIDATION_COMMITS
+      || '[]'), github.sha)))
     runs-on: windows-2022
     environment: windows-signing
     permissions:

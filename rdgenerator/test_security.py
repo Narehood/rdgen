@@ -195,6 +195,19 @@ class BuildConfigurationTests(TestCase):
             with self.assertRaises(ValueError):
                 self.module.validate_config(config)
 
+    @override_settings(RDGEN_ALLOWED_PLATFORMS=('windows', 'macos', 'linux'))
+    def test_linux_client_uses_a_valid_lowercase_package_name_and_attended_policy(self):
+        result = generate_custom_client({'platform': 'linux', 'version': '1.5.5'},
+                                        'https://build.invalid', dispatch=False)
+        self.assertTrue(result['success'], result)
+        with mock.patch.dict(os.environ, ZIP_PASSWORD=settings.ZIP_PASSWORD):
+            config = self.module.read_config(result['zip_path'])
+        self.assertEqual(config['appname'], 'qutzlsupport')
+        self.assertEqual(config['filename'], 'qutzlsupport-linux')
+        custom = json.loads(base64.b64decode(config['custom']))
+        self.assertEqual(custom['conn-type'], 'incoming')
+        self.assertEqual(custom['override-settings']['approve-mode'], 'click')
+
     @override_settings(RDGEN_BUILD_PROFILE='technician')
     def test_direct_technician_preset_needs_no_service_and_keeps_click_approval(self):
         with mock.patch('rdgenerator.views.requests.post') as dispatch:
@@ -354,6 +367,7 @@ class DeliveryPolicyTests(SimpleTestCase):
                 destination = self.collector.collect(123, 'technician', 'macos', self.root / 'Downloads')
         self.collector.verify_checksums(destination)
         manifest = json.loads((destination / 'manifest.json').read_text(encoding='utf-8'))
+        self.assertIn('Technician', destination.parts)
         self.assertEqual(manifest['profile'], 'technician')
         self.assertEqual(len(list(destination.glob('*.dmg'))), 2)
         self.assertTrue(all(item['name'].startswith('qutzlsupport-technician-') for item in manifest['files']))

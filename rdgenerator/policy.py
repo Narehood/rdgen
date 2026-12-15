@@ -63,8 +63,11 @@ def validate_build_input(params):
             errors['key'] = 'Use the 32-byte base64 public key from id_ed25519.pub.'
     if params.get('platform', 'windows') not in settings.RDGEN_ALLOWED_PLATFORMS:
         errors['platform'] = 'This platform is disabled on this builder.'
-    if settings.RDGEN_BUILD_PROFILE in SIGNED_PROFILES and params.get('platform', 'windows') not in ('windows', 'macos'):
-        errors['platform'] = 'The signed public-support flow currently supports Windows and macOS.'
+    platform = params.get('platform', 'windows')
+    if settings.RDGEN_BUILD_PROFILE in SIGNED_PROFILES and platform not in ('windows', 'macos', 'linux'):
+        errors['platform'] = 'The maintained client flow supports Windows, macOS and Linux.'
+    if settings.RDGEN_BUILD_PROFILE == 'technician' and platform == 'linux':
+        errors['platform'] = 'Linux builds are CLIENT-only.'
     return errors
 
 

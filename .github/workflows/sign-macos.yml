@@ -31,7 +31,8 @@ permissions:
   contents: read
 jobs:
   sign:
-    if: github.repository == 'Narehood/rdgen' && github.ref == 'refs/heads/master'
+    if: github.repository == 'Narehood/rdgen' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/master' || (github.ref ==
+      'refs/heads/security/private-signed-builder' && contains(fromJSON(vars.BUILD_VALIDATION_COMMITS || '[]'), github.sha)))
     runs-on: ${{ matrix.os }}
     environment: macos-signing
     strategy:

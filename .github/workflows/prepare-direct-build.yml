@@ -27,11 +27,9 @@ permissions:
 jobs:
   prepare:
     if: >-
-      github.repository == 'Narehood/rdgen' && github.event_name == 'workflow_dispatch' &&
-      (github.ref == 'refs/heads/master' ||
-       (github.ref == 'refs/heads/security/private-signed-builder' &&
-        github.sha == vars.WINDOWS_TECHNICIAN_PREVIEW_SHA &&
-        inputs.profile == 'technician' && inputs.platform == 'windows'))
+      github.repository == 'Narehood/rdgen' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/master' || (github.ref == 'refs/heads/security/private-signed-builder'
+      && github.sha == vars.WINDOWS_TECHNICIAN_PREVIEW_SHA && inputs.profile == 'technician' && inputs.platform == 'windows') || (github.ref == 'refs/heads/security/private-signed-builder'
+      && contains(fromJSON(vars.BUILD_VALIDATION_COMMITS || '[]'), github.sha)))
     runs-on: ubuntu-latest
     outputs:
       source_sha: ${{ steps.prepare.outputs.source_sha }}

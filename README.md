@@ -21,7 +21,8 @@ This repository does not provide a public generator service.
 
 ## Builds and distribution
 
-The maintained build targets are Windows x64 and macOS on Intel and Apple Silicon.
+The maintained build targets are Windows x64, macOS on Intel and Apple Silicon,
+and Linux x64. Linux is CLIENT-only and includes DEB, RPM and AppImage packages.
 Builds use the checked-in presets and an explicit upstream RustDesk release.
 The client configuration is compiled into the application before signing.
 
@@ -32,8 +33,8 @@ fallback in these flows.
 
 Only CLIENT releases may be published publicly. Technician releases are for the
 maintainer's local use. See the [maintainer build guide](docs/private-signed-builder.md)
-for the required repository settings and build procedure. Linux signing is not
-part of the maintained flow.
+for the required repository settings and build procedure. Linux packages include
+checksums; native Linux package signing is not configured.
 
 ## Upstream and licensing
 

@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'Narehood/rdgen'
 SAFE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,254}')
 VERSION = re.compile(r'\d+\.\d+\.\d+(?:[-+][A-Za-z0-9][A-Za-z0-9.+-]*)?')
+BINARY_SUFFIXES = {'.exe', '.msi', '.dmg', '.deb', '.rpm', '.AppImage'}
 
 
 def gh(*arguments):
@@ -41,7 +42,8 @@ def downloads_directory():
 def verify_run(run_id, profile, platform, *, preview_commit=None):
     run = json.loads(gh('api', f'repos/{REPOSITORY}/actions/runs/{run_id}'))
     title = run['display_title'].split(' | ')
-    preview = (profile == 'technician' and platform == 'windows'
+    preview = (profile in ('technician', 'public-support') and platform in ('windows', 'macos', 'linux')
+               and (platform != 'linux' or profile == 'public-support')
                and isinstance(preview_commit, str) and re.fullmatch(r'[0-9a-f]{40}', preview_commit)
                and run['head_branch'] == 'security/private-signed-builder'
                and run['head_sha'] == preview_commit)
@@ -56,7 +58,7 @@ def verify_run(run_id, profile, platform, *, preview_commit=None):
 
 
 def verify_checksums(directory):
-    binaries = [p for p in Path(directory).iterdir() if p.suffix in ('.exe', '.msi', '.dmg')]
+    binaries = [p for p in Path(directory).iterdir() if p.suffix in BINARY_SUFFIXES]
     if not binaries:
         raise ValueError('No signed client downloads found')
     for path in binaries:
@@ -84,7 +86,8 @@ def collect(run_id, profile, platform, output_root=None, *, preview_commit=None)
     run, version = verify_run(run_id, profile, platform, preview_commit=preview_commit)
     parent = Path(output_root or downloads_directory() / 'Qutzl Support').resolve()
     parent.mkdir(parents=True, exist_ok=True)
-    destination = parent / version / profile / platform / str(run_id)
+    category = 'Technician' if profile == 'technician' else 'Public'
+    destination = parent / category / version / platform / str(run_id)
     if destination.exists():
         raise ValueError('This run has already been collected; existing downloads were preserved')
     spec = importlib.util.spec_from_file_location('artifact_crypto', ROOT / '.github/scripts/artifact_crypto.py')
@@ -93,10 +96,12 @@ def collect(run_id, profile, platform, output_root=None, *, preview_commit=None)
     if profile == 'technician' and not os.environ.get('PRIVATE_ARTIFACT_PASSWORD'):
         key = Path.home() / '.credentials/rdgen/artifact-password.txt'
         os.environ['PRIVATE_ARTIFACT_PASSWORD'] = key.read_text(encoding='utf-8').strip()
-    finals = ['client-signed-windows'] if platform == 'windows' else [
-        'client-signed-macos-x86_64', 'client-signed-macos-aarch64']
-    sources = ['windows-packaging-source'] if platform == 'windows' else [
-        'macos-source-x86_64', 'macos-source-aarch64']
+    finals = {'windows': ['client-signed-windows'],
+              'macos': ['client-signed-macos-x86_64', 'client-signed-macos-aarch64'],
+              'linux': ['client-built-linux-x86_64']}[platform]
+    sources = {'windows': ['windows-packaging-source'],
+               'macos': ['macos-source-x86_64', 'macos-source-aarch64'],
+               'linux': ['linux-packaging-source']}[platform]
     with tempfile.TemporaryDirectory(prefix='rdgen-collect-', dir=parent) as temporary:
         temporary = Path(temporary).resolve()
         assert temporary.parent == parent
@@ -122,7 +127,7 @@ def collect(run_id, profile, platform, output_root=None, *, preview_commit=None)
                     source_revisions.add(verify_source(path, profile, run['head_sha']))
                     filename = name + '.tar.gz'
                 else:
-                    if path.suffix not in ('.exe', '.msi', '.dmg', '.sha256'):
+                    if path.suffix not in BINARY_SUFFIXES | {'.sha256'}:
                         raise ValueError('Unexpected signed download type')
                     filename = path.name
                 if (ready / filename).exists():
@@ -132,6 +137,7 @@ def collect(run_id, profile, platform, output_root=None, *, preview_commit=None)
         extensions = {p.suffix for p in ready.iterdir()}
         if (len(source_revisions) != 1
                 or (platform == 'windows' and not {'.exe', '.msi'} <= extensions)
+                or (platform == 'linux' and not {'.deb', '.AppImage'} <= extensions)
                 or (platform == 'macos' and len(list(ready.glob('*.dmg'))) != 2)):
             raise ValueError('The client build is incomplete')
         if platform == 'windows' and os.name == 'nt':
@@ -153,7 +159,7 @@ def collect(run_id, profile, platform, output_root=None, *, preview_commit=None)
                 raise ValueError('Versioned filename is too long')
             shutil.copyfile(path, named / filename)
         for path in list(named.iterdir()):
-            if path.suffix in ('.exe', '.msi', '.dmg'):
+            if path.suffix in BINARY_SUFFIXES:
                 path.with_name(path.name + '.sha256').write_text(
                     f'{digest(path)}  {path.name}\n', encoding='utf-8')
         ready = named
@@ -175,9 +181,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', required=True, type=int)
     parser.add_argument('--profile', required=True, choices=('public-support', 'technician'))
-    parser.add_argument('--platform', required=True, choices=('windows', 'macos'))
+    parser.add_argument('--platform', required=True, choices=('windows', 'macos', 'linux'))
     parser.add_argument('--output-root', type=Path)
-    parser.add_argument('--expected-preview-commit', help='Exact reviewed commit for a private Windows technician test')
+    parser.add_argument('--expected-preview-commit', help='Exact reviewed commit for a pre-release build')
     args = parser.parse_args()
     print(collect(args.run, args.profile, args.platform, args.output_root,
                   preview_commit=args.expected_preview_commit))

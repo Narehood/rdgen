@@ -18,6 +18,11 @@ def preset_defaults(profile, platform=None):
         data['platform'] = 'macos'
         if profile == 'public-support':
             data['exename'] = 'qutzlsupport'
+    elif platform == 'linux':
+        if profile != 'public-support':
+            raise ValueError('Linux builds are CLIENT-only')
+        data['platform'] = 'linux'
+        data['exename'] = 'qutzlsupport-linux'
     if settings.RUSTDESK_SERVER:
         data['serverIP'] = settings.RUSTDESK_SERVER
     if settings.RUSTDESK_PUBLIC_KEY:
